@@ -1,0 +1,163 @@
+# Late Modulo Scheduling on CVA6S
+
+**Status:** plan, 2026-12-06. Written before any code exists, which is the right time: the
+placement decision constrains everything after it. GCC facts are from `gcc-mirror/gcc` at
+`8ec9415a039347fa72f4ebbd35cc565965fffbd9`, `BASE-VER` 17.0.0.
+
+The goal is software pipelining of inner loops for CVA6S, late — after register allocation —
+simplified relative to the LVX implementation. This document records what GCC already has, what
+it does not, and the two decisions that are already settled.
+
+## 1. What GCC has today, and why it is not LMS
+
+GCC ships a Swing Modulo Scheduler in `gcc/modulo-sched.cc` (3386 lines), behind
+`-fmodulo-sched`. Two properties of it as found:
+
+**It is early, not late.** `pass_sms` is at `passes.def:520` — inside the loop-optimisation
+region, *before* `pass_ira` (526) and `pass_reload` (527):
+
+```
+520:  NEXT_PASS (pass_sms);
+521:  NEXT_PASS (pass_live_range_shrinkage);
+522:  NEXT_PASS (pass_sched);
+      ...
+526:  NEXT_PASS (pass_ira);
+527:  NEXT_PASS (pass_reload);
+```
+
+So the existing pass is EMS. It schedules pseudos, and it creates new ones: `generate_reg_moves`
+inserts register copies to carry values whose lifetime exceeds the initiation interval, and
+leaves the allocator to deal with the result. **Nothing about `-fmodulo-sched` becomes LMS by
+being configured differently.** LMS is a new pass in a different place.
+
+**It is gated on `doloop`.** `doloop_register_get` (`modulo-sched.cc:339`) returns NULL
+immediately if `!targetm.code_for_doloop_end` (line 347), and `sms_schedule` bails at line 1473
+with "SMS doloop_register_get failed". The RISC-V backend contains **zero** occurrences of
+`doloop_end` — so `-fmodulo-sched` is a silent no-op on RISC-V today. Only ten targets in
+`gcc/config` define the pattern, and the list is revealing: `ia64`, `c6x`, `arc`, `pru`, `v850`,
+`bfin`, `pdp11`, `xtensa`, `arm/thumb2`, `aarch64`.
+
+## 2. Two decisions, already settled
+
+**The `doloop` gate is incidental, and we are not going to emulate it.** Line 350 of
+`modulo-sched.cc` is, verbatim:
+
+```c
+/* TODO: Free SMS's dependence on doloop_condition_get.  */
+```
+
+That is upstream's own statement that the count register is an artefact of how SMS generates its
+prologue, epilogue and kernel-only versioning — not something modulo scheduling requires. A
+modulo scheduler that handles while-loops needs no trip count known at entry, so for a
+while-loop-capable LMS the gate simply does not arise. The alternative — a `define_insn_and_split`
+in `riscv.md` carrying a decrement-and-branch until a late split — is **available and would work**
+(§3 shows the split point is already there), but it buys satisfying a gate we are not going to be
+standing behind. Recorded as the fallback, not the plan.
+
+**LMS goes immediately before `pass_split_before_sched2`.** The post-reload sequence already
+provides everything the placement needs:
+
+```
+541:  NEXT_PASS (pass_thread_prologue_and_epilogue);   <- sets epilogue_completed
+548:  NEXT_PASS (pass_regrename);                      <- du-chains over hard registers
+553:  NEXT_PASS (pass_reorder_blocks);
+      <- LMS here
+554:  NEXT_PASS (pass_split_before_sched2);            <- the late split, already exists
+555:  NEXT_PASS (pass_sched2);                         <- the DFA, cva6s.md
+```
+
+Three things fall out of this and are the reason for choosing it over any other post-RA slot:
+
+- **The late split point is not something we add.** `pass_split_before_sched2` (554) is distinct
+  from `pass_split_after_reload` (536), and `pass_thread_prologue_and_epilogue` (541) sits
+  between them. So a pattern whose split condition is `reload_completed && epilogue_completed`
+  survives the first split pass and expands at the second — the standard idiom, and exactly the
+  "late split" needed if the fallback in §2 is ever taken.
+- **`pass_regrename` has already run** and its machinery is reusable. `regrename.cc` builds
+  def-use chains over *hard* registers and knows which are dead at each point. Post-RA modulo
+  scheduling cannot create pseudos, so modulo variable expansion has to find free hard registers
+  — and `regrename.h` already exposes the analysis that answers it. This is the single biggest
+  reason LMS is cheaper post-`regrename` than anywhere earlier.
+- **`pass_sched2` runs straight after**, with the CVA6S DFA. LMS produces the kernel; sched2
+  schedules what LMS did not pipeline, using the same `cva6s.md` reservations. One machine model,
+  two consumers.
+
+### What GCC already provides for superblocks
+
+Worth knowing before writing any region-walking code, because two of the three pieces exist:
+
+| Piece | Where | State |
+| --- | --- | --- |
+| Superblock **formation** (tail duplication) | `gcc/tracer.cc`, `pass_tracer`, `-ftracer` | exists, but is a **GIMPLE** pass — it runs far before RA, and its traces reach RTL as ordinary CFG shape |
+| Superblock **scheduling** post-RA | `gcc/sched-ebb.cc`, `schedule_ebbs()` | exists and is already wired in: `common.opt:2908` defines `-fsched2-use-superblocks`, and `sched-rgn.cc:3778` makes `pass_sched2` call `schedule_ebbs()` instead of `schedule_insns()` under it |
+| Dependence analysis over a region | `gcc/sched-deps.cc` | shared by all the schedulers, reusable as-is |
+| **Modulo** reservation table, II search over recurrences, kernel/prologue/epilogue, MVE, side-exit compensation | — | **none of it.** This is the pass |
+
+So the region machinery is not the work. The work is the modulo part plus the compensation code,
+and `sched-ebb.cc` is the model for how to walk the region post-RA.
+
+## 3. What CVA6S specifically asks of the kernel
+
+From `docs/microarchitecture.md`, the constraints that shape the scheduling problem — these are
+what make this a different problem from pipelining for a VLIW:
+
+| Constraint | Consequence for the kernel |
+| --- | --- |
+| Two issue slots, in order | II is bounded below by ⌈insns / 2⌉, and by the resource bound below |
+| **One LSU** | II ≥ (loads + stores). This is usually the binding constraint in a pipelined loop, and it means memory operations, not ALU work, set II |
+| One multiplier | II ≥ multiplies |
+| Branch only in slot 0, and a branch blocks ALU and store in slot 1 | the loop-closing branch costs most of a slot. A kernel with an odd instruction count pays for it twice |
+| ALU0 → ALU1 same-cycle bypass, **producer-first and adjacent only** | the one place a dependence costs 0 cycles instead of 1 — but it is an *ordering* property, so the kernel's intra-cycle operation order is load-bearing, not just its cycle assignment |
+| Every other cross-slot RAW breaks the pair | a dependent pair in the same cycle is a stall unless both are ALU ops |
+| An FP result in flight steals slot 1 | in an FP kernel the machine is effectively one-wide for integer address arithmetic. Do not count on folding pointer updates into FP cycles |
+| `NrRgprPorts = 4` | two GPR sources per slot |
+| No rotating registers | modulo variable expansion is unavoidable for any value live > II |
+
+The ALU-bypass row is the one that distinguishes this target. A modulo scheduler normally emits a
+cycle assignment and lets the slot assignment fall out; here the *order within the cycle* changes
+the cost, so the slot assignment has to be part of the result.
+
+## 4. What "simplified relative to LVX" is taken to mean
+
+Recorded so it can be argued with rather than assumed:
+
+- **Inner loops only**, no nested pipelining.
+- **Superblock bodies**, not single basic blocks. A superblock — single entry, multiple exit,
+  formed by tail duplication — is an acceptable loop body, so a loop with control flow in it is
+  still a candidate. What is given up by having no predication is narrower than that: predication
+  would allow merging *both* arms of a branch into one kernel (a hyperblock); tail duplication
+  only puts the likely path in the kernel and leaves the unlikely one off-trace. So Zicond being
+  worthless (`docs/isa-profile.md` §3) costs nothing here — if-conversion was never the
+  mechanism.
+- **Side-exit compensation is the real cost**, and it is what scales with the number of exits. An
+  exit taken from the middle of a pipelined kernel leaves in-flight future iterations that must be
+  completed or undone in the off-trace block. This, not the scheduling, is where superblock modulo
+  scheduling without predication gets expensive.
+- **No rotating registers**, so MVE by kernel unrolling, with the unroll factor driven by the
+  longest lifetime over II.
+- **No speculative loads**, so a while-loop kernel cannot hoist a load above the exit test
+  without a safety argument. This is the main thing that limits II on a while loop here.
+
+Each of these is a simplification that costs performance and is taken on purpose. Which of them
+is the first to be worth reversing is a measurement, not a judgement.
+
+## 5. Order of work
+
+1. `cva6s.md` and `cva6s_tune_info` first (`docs/gcc-deliverable.md`). LMS consumes the DFA; a
+   modulo scheduler against a wrong machine model produces a confidently wrong II.
+2. The measurement loop standing up (`docs/methodology.md`), with a baseline recorded. An II
+   improvement that does not show up in `mcycle` is the normal outcome on a machine with one LSU,
+   and there is no way to know that without the baseline.
+3. LMS.
+
+## 6. Open items
+
+- **Whether `pass_sched2` needs to be taught not to undo LMS.** The kernel's intra-cycle order
+  carries the ALU-bypass property; a subsequent list-scheduling pass over the same block could
+  reorder a producer/consumer pair and lose it. Whether sched2 must skip LMS-produced kernels, or
+  whether the DFA can be written so it has no reason to reorder them, is undecided and is the
+  first real design question.
+- **How much compensation code a superblock kernel actually costs**, per side exit, and at what
+  exit count it stops paying. §4 names this as the dominant cost but puts no number on it.
+- No measurement of how many loops in the benchmark set are even candidates. Worth doing before
+  the pass, not after.

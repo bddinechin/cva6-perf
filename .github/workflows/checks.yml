@@ -1,0 +1,38 @@
+# The gates. Python and nothing else: no simulator, no toolchain, nothing licensed, nothing that
+# needs a licence server or a multi-gigabyte download. A gate that cannot run on a clean runner
+# is not a gate.
+#
+# What is deliberately NOT here: building GCC, building Verilator, building Spike, running a
+# benchmark. Those are a workstation's job. These checks assert that the *record* is consistent --
+# that the pins agree with each other and the documents' references resolve -- which is the part
+# that silently rots.
+name: checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      # Both gates use only the standard library, so there is nothing to install.
+      - name: Pins agree across Bender.yml, flake.nix, flake.lock and docs/pins.md
+        run: python3 ci/check-pins.py
+
+      - name: Document cross-references resolve
+        run: python3 ci/check-docs.py
+
+      - name: Scripts parse
+        run: |
+          for f in scripts/*.py ci/*.py; do
+            python3 -m py_compile "$f" || exit 1
+          done
+          echo "all scripts parse"

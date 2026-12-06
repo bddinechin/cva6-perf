@@ -1,0 +1,15 @@
+# Bender's materialised checkouts. The pin is in Bender.yml; the tree is not ours to commit
+# (docs/pins.md: vendoring defeats the pin).
+.bender/
+
+# Build and measurement output. Cycle counts are recorded in docs/, not committed as logs.
+build/
+out/
+results/
+*.log
+*.vcd
+*.fst
+
+__pycache__/
+*.pyc
+*.swp

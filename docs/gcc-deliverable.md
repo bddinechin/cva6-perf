@@ -1,0 +1,126 @@
+# The GCC change: what it is, and where it lives
+
+**Status:** plan, 2026-12-06. GCC facts from `gcc-mirror/gcc` at
+`8ec9415a039347fa72f4ebbd35cc565965fffbd9`, `BASE-VER` 17.0.0.
+
+## 1. The gap
+
+`gcc/config/riscv/riscv-cores.def` carries `RISCV_TUNE` entries for `generic`, `generic-ooo`,
+`rocket`, `sifive-3/5/7-series`, `sifive-p400/p600/p550/p870-d`, `tt-ascalon-x/xg`, `thead-c906`,
+`xt-c908/c908v/c910/c910v2/c920/c920v2/c9501fdvt`, `xiangshan-nanhu/kunminghu`,
+`spacemit-x60/x100/a100`, `arc-v-rhx-100/rpx-100/rmx-100-series`, `mips-p8700`, `mips-i8500`,
+`andes-23/25/45-series` and `size`.
+
+**There is no CVA6 entry, and no `cva6*.md` pipeline model.** Compiling for this core today means
+`-mtune=generic`, whose DFA is a one-wide machine. On a two-wide core with the pairing rules of
+`docs/microarchitecture.md` §3, that is not a small inaccuracy — the scheduler has no
+representation of the second slot at all.
+
+So the work is additive against upstream rather than a change to anything, which is the easiest
+kind of contribution to land.
+
+## 2. The three edits
+
+| File | Edit |
+| --- | --- |
+| `gcc/config/riscv/cva6s.md` | new. The DFA: `define_automaton`, `define_cpu_unit` for the two issue slots, ALU0/ALU1, the single LSU, the single multiplier and the FPU; a `define_insn_reservation` per `type` attribute; `define_bypass` for the ALU0→ALU1 path |
+| `gcc/config/riscv/riscv.cc` | new `static const struct riscv_tune_param cva6s_tune_info`, and `cva6s` added to `enum riscv_microarchitecture_type` |
+| `gcc/config/riscv/riscv-cores.def` | `RISCV_TUNE ("cva6s", cva6s, cva6s_tune_info)`, and optionally a `RISCV_CORE` entry |
+| `gcc/config/riscv/riscv.md` | one line: `(include "cva6s.md")` |
+
+A `RISCV_CORE` entry is worth considering because the identifying values are known from
+`config/target/profile_perf64_axi/spike.yaml`: `mvendorid` 1538 (`0x602`) and `marchid` `0x3`.
+That is what `-mcpu=` and `--with-arch` native detection need.
+
+## 3. `cva6s_tune_info`, field by field
+
+The fields are `struct riscv_tune_param` at `riscv.cc:280`. Each value below is traceable to a
+row of `docs/microarchitecture.md` §5; the ones marked **open** are not yet derivable from
+anything read so far and must not be guessed into the first patch.
+
+| Field | Value | From |
+| --- | --- | --- |
+| `issue_rate` | **2** | `NrIssuePorts = 2` |
+| `int_mul` | **{2, 2}** | `core/multiplier.sv`: one register stage, unconditionally ready |
+| `int_div` | **open** | `core/serdiv.sv` is iterative with an LZC-seeded counter, so latency is data-dependent. The field takes one number; which number needs a measured distribution |
+| `fp_add`, `fp_mul`, `fp_div` | **open** | cvfpu at rev `3eb6afe`; latencies not yet read out |
+| `branch_cost` | **open** | BTB 32, BHT 256 × 4-bit history, **`RASDepth = 2`**. The shallow RAS is the unusual part and the reason not to copy another core's value |
+| `has_ras` | **true, with a caveat** | the RAS exists but is two deep, so it predicts returns correctly only to a call nesting of two. Setting it true is right; relying on it for inlining heuristics is not |
+| `memory_cost` | **open** | D-cache 32 KiB/8-way, `MEM_HPDCACHE_AXI`, `NrLoadPipeRegs = 0` |
+| `fmv_cost` | **open** | needs the cvfpu read-out |
+| `use_divmod_expansion` | **open** | genuinely open, not merely unmeasured: a data-dependent divider changes the answer relative to a fixed-latency one |
+| `overlap_op_by_pieces` | likely **true** | 128-bit (16 B) D-cache line, two-wide issue, one LSU. The one LSU is the argument against clustering, so this needs the measurement |
+| `fusible_ops` | **none initially** | fusion now lives in `gcc/config/riscv/riscv-fusion.cc`. No CVA6S fusion is known; inventing one before measuring is backwards |
+| `function_align`, `jump_align`, `loop_align` | **open** | `FETCH_WIDTH = 64` with RVC means 2–4 instructions per fetch, so a loop crossing a fetch boundary may cost. Unmeasured |
+| `int_reassoc_width` | **2** as a first value | two issue slots |
+| `small_loop_unroll_*` | **open** | interacts directly with LMS (`docs/lms.md`); do not tune these before that pass exists |
+| `vec_costs`, `vector_units`, `prefer_agnostic` | n/a | `RVV = 0` |
+
+Two-thirds of the table is open. That is the honest state before any measurement, and it is why
+`docs/methodology.md` comes before any of these values get written down.
+
+## 4. The hard part: the ALU bypass is an ordering property
+
+`define_bypass` expresses "a result from insn A reaches insn B in N cycles". The CVA6S ALU bypass
+is not that. From `docs/microarchitecture.md` §2–§3, it fires only when:
+
+- both instructions are ALU ops, and neither is `cpop`/`cpopw`; **and**
+- the producer is in slot 0 and the consumer in slot 1 — there is no reverse path; **and**
+- they are adjacent, i.e. actually issued as a pair.
+
+A `define_bypass` with a latency of 0 between ALU types captures the *latency* and loses all three
+conditions, so the scheduler would believe any dependent ALU pair is free in either order. The
+candidate answers, none chosen yet:
+
+1. `define_bypass` with a `guard` function that checks the producer/consumer types and excludes
+   `cpop` — captures two of the three conditions, still not the ordering.
+2. `TARGET_SCHED_REORDER` / `TARGET_SCHED_REORDER2` to bias the ready list so the producer is
+   emitted first when both are ALU ops. This is where the ordering condition can actually live.
+3. Two reservation classes for ALU ops — one for slot 0, one for slot 1 — so the automaton itself
+   distinguishes the slots, and let `define_bypass` apply only between them.
+
+(3) is the most faithful and the most likely to deadlock the automaton if written carelessly. This
+is the main design question in `cva6s.md` and should be settled with the pipeline checker and a
+hand-written micro-benchmark before anything else in §3 is filled in.
+
+## 5. The gate that is free
+
+`gcc/config/riscv/pipeline-checker` is a stdlib-only Python script, new in GCC 2025–2026. It
+parses a pipeline model and a base `.md`, computes the set of `type` attribute values in
+`riscv.md`, subtracts the tune-independent ones, and exits 1 printing the ones the model fails to
+consume:
+
+```
+$ gcc/config/riscv/pipeline-checker gcc/config/riscv/cva6s.md
+All available types are consumed by the pipemodel.
+```
+
+An incomplete DFA silently falls back for the unmatched types, which is exactly the failure that
+produces a plausible-looking but wrong schedule. Running this is one line in CI and needs nothing
+licensed — see `.github/workflows/checks.yml`.
+
+## 6. Where the source lives
+
+**`bddinechin/gcc`, branch `cva6s`**, a fork of `gcc-mirror/gcc` with the upstream base recorded
+in `docs/pins.md`. Rebased onto a new base, never merged from it: a fork whose history is a
+sequence of merges cannot answer "what have we actually changed", which is the one question a
+fork exists to answer and the one a patch reviewer asks first.
+
+This repository pins that fork in `flake.nix` and holds no GCC source. The two reasons:
+
+- The flake names **two** GCCs, baseline and fork, differing only in source. That is what makes
+  an A/B measurement meaningful, and it only works if the fork is a pin like any other.
+- GCC is GPL-3.0-or-later; the harness here is Apache-2.0. Keeping them in separate repositories
+  keeps that boundary where it is visible. `docs/pins.md` records that whether this repository
+  should also carry the exported patch series for publication is undecided.
+
+GCC accepts DCO sign-off, so no copyright assignment is needed.
+
+## 7. Open items
+
+- Nothing in §3 marked **open** has been measured.
+- The ALU-bypass representation (§4) is undecided and blocks the rest.
+- The fork does not exist; `flake.nix`'s `gccCva6s` rev is a placeholder.
+- Whether to submit as one `-mtune=cva6s` patch or split the DFA from the tune parameters. Upstream
+  convention is one series; the DFA is reviewable on its own and the tune values are not, since
+  they rest on measurements made with it.

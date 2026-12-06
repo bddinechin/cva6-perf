@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Benoît Dupont de Dinechin
+# SPDX-License-Identifier: Apache-2.0
+#
+# The RTL pin, and the only one. Bender pins the IP; Nix pins the tools, GCC included
+# (docs/pins.md). This repository contributes no RTL of its own -- CVA6 is here because the
+# cycle counts, the ISA profile and the Spike configuration all come out of this checkout, and
+# they have to come out of a stated commit rather than whatever happened to be cloned.
+#
+# An explicit commit, never a branch name. `main` is required rather than a release because the
+# newest release (v5.3.0, 2025-02-03) predates both the profile_* targets and the cook.py flow.
+#
+# Bumping this invalidates every cycle count measured against the old pin, which is why it is
+# its own commit, never folded into a codegen change. See docs/pins.md.
+
+package:
+  name: gcc-cva6s
+  authors:
+    - "Benoît Dupont de Dinechin <benoit.dinechin@gmail.com>"
+
+dependencies:
+  cva6:
+    git: "https://github.com/openhwfoundation/cva6.git"
+    rev: "8a90a4833aa0884881d4c53ebf6fddeaff26c24f"   # main, 2026-12-05
+
+# No sources. The target configuration is selected by CVA6's own Bender target flag --
+# `profile_perf64_axi` is one of the 37 it defines -- so nothing here needs to restate it.

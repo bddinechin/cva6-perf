@@ -1,0 +1,175 @@
+# How a code generator change gets measured
+
+**Status:** procedure, 2026-12-06. Written before anything has been run; every command is read
+from the recipe sources at the pin in `docs/pins.md`, not from a transcript. Facts from
+`openhwfoundation/cva6` at `8a90a4833aa0884881d4c53ebf6fddeaff26c24f`.
+
+The core is two-wide and in-order with the pairing rules of `docs/microarchitecture.md` §3. On
+such a machine **instruction count is not a proxy for cycles in either direction**: a change that
+removes an instruction can break a pair and cost a cycle, and a change that adds one can fill a
+slot that was empty. Everything below exists because of that sentence.
+
+## 1. The A/B mechanism already exists upstream
+
+This is the part that does not need building. `flows/config/compiler.yml` names toolchains that
+`cook.py -c` selects, and its own comment states the purpose:
+
+> `# Reference toolchain used to compile the benchmarks (coremark/dhrystone)`
+> `# on every target in CI, so that performance numbers are comparable`
+> `# across targets.` → `gcc-15`
+
+So registering the compiler under test as a second named toolchain beside the reference gives
+identical RTL, identical target, identical benchmark sources, one variable:
+
+```yaml
+# in $CONFIG_DIR/compiler.yml -- set CONFIG_DIR rather than editing the in-tree dummy
+gcc-baseline: &gcc_baseline
+  TOOLS_PATH: "<the flake's riscv64-none-elf GCC 16.2.0>"
+  GCC: "riscv64-none-elf-gcc"
+  OBJDUMP: "riscv64-none-elf-objdump"
+  NM: "riscv64-none-elf-nm"
+  TARGET_TOOLCHAIN: "riscv64-none-elf"
+
+gcc-cva6s: &gcc_cva6s
+  TOOLS_PATH: "<the fork's build>"
+  ...
+```
+
+`flows/utils/config_loader.py` reads `CONFIG_DIR`, so the pair lives outside the CVA6 checkout
+and the checkout stays unmodified — which `docs/pins.md` requires, since a modified checkout is
+not the pin any more.
+
+**The first measurement is baseline against baseline, and it must come out at zero.** Two runs of
+the same compiler on the same target differing by even one cycle means the harness is
+non-deterministic, and every number after that is noise. Do this before the first patch exists.
+
+## 2. The three rungs
+
+| Rung | Tool | Answers | Not for |
+| --- | --- | --- | --- |
+| Correctness | Spike, constrained to the target's own profile | does it run, does it trap, does its commit log match the RTL | anything about cycles |
+| Screening | `perf-model/` — the in-tree Python cycle model | is this change worth an RTL run, and *where* did the cycles go | a number you would publish |
+| Measurement | Verilator 5.050 through `cook.py`, tracing off | `mcycle`, `minstret`, IPC | finding out why |
+
+### Correctness
+
+`docs/isa-profile.md`. The point there is worth repeating here: the ISS must be run at the
+target's own ISA, not a superset, or a compiler emitting out-of-profile instructions passes.
+`./cook.py spike-run -t profile_perf64_axi --testname <name>`, and check the log for the
+"Spike run disabled" line — `flows/recipes/spike_run.py:141` skips the run silently for
+extensions on `tandem.py`'s broken list, and a skipped run reads as a pass.
+
+### Screening — and this is the rung the stale advice omits
+
+`perf-model/` is **in the CVA6 tree**, not something to seek access to. Four files:
+
+| File | What it does |
+| --- | --- |
+| `model.py` | the cycle model. Issue width is a parameter; its README reports **99.2% accuracy on CoreMark** and a 40% superscalar gain reproduced |
+| `cycle_diff.py` | compares the model's cycles against the RTL's. **This is the oracle for `cva6s.md`**: a systematic model-vs-RTL divergence on a loop is a wrong `define_insn_reservation`, and this is how you find which one |
+| `profile.py` | a flamegraph attributing cycles to functions *and instructions* |
+| `isa.py` | instruction durations |
+
+It is driven by an **RVFI trace with cycle numbers**, which the target already produces
+(`CVA6ConfigRvfiTrace: 1` in §1 of `docs/microarchitecture.md`):
+
+```
+python3 perf-model/model.py verif/sim/out_<date>/<simulator>/<test>.log
+```
+
+Two consequences for this project:
+
+- **Per-instruction cycle deltas come free from a trace you already generate.** There is no need
+  to add C++ counters to the Verilator harness to see where a pair was lost; the trace carries
+  the cycle column and `profile.py` attributes it. CVA6's hardware performance monitors do not
+  expose dual-issue events, so the trace is the better instrument anyway, not just the cheaper one.
+- **`cycle_diff.py` validates the GCC machine model against the hardware directly.** GCC's DFA
+  and the Python model are two descriptions of the same pipeline. Where they disagree, at least
+  one is wrong, and the RTL says which.
+
+### Measurement
+
+`./cook.py` with the Verilator testharness recipes
+(`flows/recipes/verilator_testharness_{comp,run}.py`), **tracing off**. Waveform dumping costs
+orders of magnitude and buys nothing a trace does not. Benchmarks: CoreMark and Dhrystone are
+what upstream's CI already builds with a fixed reference toolchain, so they are directly
+comparable; Embench-IoT is the better suite for breadth of *compiler* behaviour and is not
+upstream's default. Run both — the first for comparability, the second for coverage.
+
+### Which simulator, and what the second one is for
+
+`cook.py` abstracts the simulator: `flows/recipes/` carries `verilator_testharness_{comp,run}.py`,
+`questa_testharness_{comp,run}.py`, and VCS and Xcelium equivalents, all driving the same
+TestHarness over the same DUT. So the simulator is a **parameter of a measurement, and must be
+recorded with it** — §4 treats a Verilator version bump as invalidating, and a different simulator
+certainly is.
+
+Verilator 5.050 is the instrument of record: it is pinned (`docs/pins.md`), it is free, and it is
+what CI could run if CI ran simulation. Questa One, where a licence is in reach, is **not a faster
+or better version of the same measurement**. Its distinct uses, in order of value:
+
+1. **A cross-check on the Verilator model.** Cycle counts are a property of the RTL, not of the
+   simulator, so Verilator and Questa should agree exactly on `mcycle` for the same ELF. **If they
+   disagree, one of them is mis-simulating** — most often Verilator's two-state semantics hiding an
+   X-propagation that four-state simulation exposes. A disagreement is a finding about the model,
+   not a measurement to average.
+2. **Four-state semantics**, for anything touching uninitialised state — which includes the
+   register file at reset, and therefore anything an LMS prologue reads before it writes.
+3. Nothing else. It is slower, so it is not the throughput instrument.
+
+Two constraints on it, both standing:
+
+- **Never a CI gate.** Nothing licensed runs in CI, by design. A gate that only passes on a
+  machine with a licence is not a gate.
+- **Never the only source of a published number**, because a reader cannot reproduce it. A Questa
+  number is worth recording as corroboration of a Verilator number, not instead of one.
+
+Whether CVA6's `questa_testharness_*` recipes drive Questa One's `vsim` unchanged, or need
+adjusting for it, is unverified — see §6.
+
+## 3. Reading the counters without perturbing them
+
+`PerfCounterEn` and `RVZihpm` are 1, so `mcycle`/`minstret` and `mhpmcounter*` are available. But
+from `docs/microarchitecture.md` §3: **a CSR access blocks the other issue slot entirely, in both
+directions.** A `csrr` pair bracketing a region of interest is therefore not free, and on a short
+kernel the instrumentation is a measurable part of what is being measured.
+
+So: use CSR reads for whole-benchmark numbers, where the bracket is amortised, and use **the
+trace's cycle column** for anything loop-sized. They are not interchangeable and the difference
+grows exactly where the interesting measurements are.
+
+## 4. What invalidates a measurement
+
+Recorded because each of these has to be its own commit, never folded into a codegen change:
+
+- **A CVA6 pin bump.** Different RTL, different cycles. `docs/pins.md`.
+- **A Verilator bump.** Pinned to 5.050 because CVA6 pins it; a different simulator version is a
+  different measurement even on identical RTL.
+- **A target change.** `profile_perf64_axi` has `SuperscalarEn = 1`; 17 of the 33 targets do not,
+  and a number from one says nothing about the other.
+- **An `-march` change.** Including adding an extension the RTL implements but `isa.yml` omits
+  (`docs/isa-profile.md` §3) — that is an ISA change masquerading as a tuning change.
+- **A baseline GCC bump.** The A/B is against a stated compiler, not against "upstream".
+
+## 5. Order, and why
+
+1. The harness, with §1's baseline-against-baseline zero result. Nothing is measurable until this
+   holds.
+2. `cva6s.md`, validated with `pipeline-checker` and then against the RTL with `cycle_diff.py`.
+   This is the one place the two rungs cross-check each other.
+3. `cva6s_tune_info`, filling in `docs/gcc-deliverable.md` §3's open fields, each with the
+   measurement that produced it.
+4. LMS (`docs/lms.md`), which consumes all of the above.
+
+## 6. Open items
+
+- **Nothing has been run.** No `bender checkout`, no Verilator build, no Spike build, no
+  benchmark. Every command here is read from the recipes.
+- Whether `perf-model/model.py` works unmodified for a 64-bit superscalar target, or whether its
+  README's instructions for emitting cycle numbers into the trace need the target's own patch.
+- Whether Embench-IoT builds against this target's `link.ld` and bare-metal environment without
+  work. CVA6's CI does not run it.
+- Whether `flows/recipes/questa_testharness_*.py` work with Questa One unchanged. The recipes
+  predate the rebranding and have not been read against it. Availability is also
+  clone-location-dependent, so the Verilator path has to stand alone regardless.
+- No baseline recorded. §1's zero test is the first thing to do and has not been done.
