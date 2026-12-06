@@ -253,6 +253,7 @@ Applied to what is already decided:
 | **Out** — the LVX backend and anything under `gcc/config/lvx` | another target |
 | **Out** — modifications to upstream's SMS (`modulo-sched.cc`, `ddg.cc`, the `-fmodulo-sched-*` flags, the `reorder2_reconsider_disabled_bb_p` hook) | CVA6 does not use SMS; it only has to coexist with it, which `docs/lms.md` achieves with the existing `BB_DISABLE_SCHEDULE` marker and no change to SMS at all. Removed from the KVX tree on 2026-12-06 for this reason |
 | **Out** — the complex-number representation work (target hooks for complex RTL, `pass_remap_complex`, moving `pass_lower_complex` past the vectorizer) | nothing to do with CVA6. Removed from the KVX tree on 2026-12-06 |
+| **In, conditionally** — a `safelen`/`ivdep` carrier across `pass_rtl_loop_done` | the one generic change this series plausibly needs. `passes.def:496` destroys `PROP_loops`, and the rebuild zeroes `safelen`, so **no post-RA pass can see an `ivdep`** — which means LMS refuses loops the user asserted safe (`docs/lms.md` §6). Infrastructure for a CVA6 optimization rather than a general nicety, so the test admits it. It should still be posted to GCC on its own merits, since the consumer need is general |
 | **Out** — the two generic `sched-deps.cc` fixes (`spec_dependency_cache` NULL base, `add_dependence` calling `REGNO` on a non-register condition) | real bugs, and the second one does reach any target without condition codes. But they are on the `DO_PREDICATION` path, which CVA6 does not take. **These go to GCC directly, as their own bug-fix patches** — `docs/lms.md` notes they need no release-cycle window |
 | **Out** — changing `RISCV_TUNE_STRING_DEFAULT` to this core | a vendor-toolchain decision, not a core description. A CVA6 SDK may want it; the contribution must not |
 
@@ -277,6 +278,12 @@ Three small things would fix it, and all three are CVA6 infrastructure for the C
 (3) is the one that matters for this repository specifically: `docs/methodology.md` §1's A/B is
 meaningless if the "tuned" arm silently has no tuning. Verifying it is why
 `scripts/isa-profile.py` prints the `-mtune` it expects.
+
+There is now a document enumerating the alternative: the `lvx-gcc` work keeps
+`lvx-csw/docs/gcc-upstream-candidates.md`, ten generic GCC changes with the fault, why no in-tree
+target hits it, pin status and a posting order. **That is the list to read before deciding what
+this series carries**, and the default answer for every item on it is "to GCC directly, not through
+OpenHW" — the `safelen` carrier being the exception above.
 
 The test has teeth in one direction worth stating: **it is not "everything we have that works".** A
 patch set containing a second target, a reworked SMS and a complex-number rewrite is not a CVA6

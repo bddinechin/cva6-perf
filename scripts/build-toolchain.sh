@@ -36,6 +36,16 @@
 set -euo pipefail
 
 TARGET=riscv-none-elf
+
+# The source pins. Nix pins the HOST tools (see flake.nix); these pin the TARGET toolchain's
+# sources, because nixpkgs has no bare riscv-none-elf multilib crossSystem -- it offers
+# riscv32/riscv64{,-embedded,-musl}, all different triples -- and because the versions have to be
+# CVA6's. ci/check-pins.py asserts these agree with docs/pins.md.
+BINUTILS_COMMIT=binutils-2_46   # CVA6 pins 2_41, which cannot assemble what GCC 17 emits
+NEWLIB_COMMIT=newlib-4.4.0      # CVA6's pin, unchanged
+BINUTILS_REPO=https://sourceware.org/git/binutils-gdb.git
+NEWLIB_REPO=https://sourceware.org/git/newlib-cygwin.git
+
 ROOT="${TOOLCHAIN_ROOT:-$HOME/cva6-toolchain}"
 SRC_DIR="${SRC_DIR:-$ROOT/src}"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
@@ -54,9 +64,9 @@ usage: $(basename "$0") --prefix DIR [options]
   --build DIR    build root  (default: \$BUILD_DIR, else $ROOT/build)
 
 Sources are expected already checked out, as CVA6's get-toolchain.sh leaves them:
-  \$SRC_DIR/binutils-gdb   at binutils-2_41
+  \$SRC_DIR/binutils-gdb   at $BINUTILS_COMMIT
   \$SRC_DIR/gcc            the tree under test
-  \$SRC_DIR/newlib         at newlib-4.4.0
+  \$SRC_DIR/newlib         at $NEWLIB_COMMIT
 
 The two arms of an A/B are this same invocation with a different \$SRC_DIR/gcc and --prefix.
 Build the baseline from the branch's own merge-base, not from a distribution compiler, or the
@@ -77,12 +87,44 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$INSTALL_DIR" ] || { echo "--prefix is required" >&2; exit 2; }
 
+# Build directories are keyed by the install prefix, not just by target. Each stage reuses an
+# existing Makefile rather than reconfiguring, so sharing a build tree between two prefixes would
+# silently install BOTH arms of an A/B to whichever prefix configured first -- two measurements of
+# one compiler, looking exactly like a real comparison. Found by doing it accidentally.
+ARM="$(basename "${INSTALL_DIR%/}")"
+BUILD_DIR="$BUILD_DIR/$ARM"
+
 have() { [ -d "$SRC_DIR/$1" ] || { echo "missing source: $SRC_DIR/$1" >&2; exit 2; }; }
+
+# Belt and braces over the build-dir keying above: a reused Makefile must name this prefix.
+check_prefix() {
+    [ -f Makefile ] || return 0
+    if ! grep -qE "^prefix[[:space:]]*=[[:space:]]*$INSTALL_DIR/?\$" Makefile 2>/dev/null; then
+        echo "$(pwd)/Makefile was configured for a different prefix than $INSTALL_DIR" >&2
+        echo "  remove that build directory, or pass the prefix it was configured with" >&2
+        exit 2
+    fi
+}
+
+# Assert a checkout is at its pin. A toolchain quietly built from the wrong binutils is how the
+# zca failure stayed invisible in CVA6's own config for as long as it did.
+at_pin() {
+    local dir="$SRC_DIR/$1" want="$2" got
+    got="$(git -C "$dir" describe --tags --exact-match 2>/dev/null || git -C "$dir" rev-parse --short HEAD 2>/dev/null)"
+    if [ "$got" != "$want" ]; then
+        echo "$1 is at '$got' but the pin is '$want'" >&2
+        echo "  git -C $dir fetch --depth 1 origin tag $want && git -C $dir checkout $want" >&2
+        exit 2
+    fi
+    echo "  $1 at $got"
+}
 
 build_binutils() {
     have binutils-gdb
+    at_pin binutils-gdb "$BINUTILS_COMMIT"
     mkdir -p "$BUILD_DIR/binutils-$TARGET"
     cd "$BUILD_DIR/binutils-$TARGET"
+    check_prefix
     # Upstream works around a binutils 2.40 bug needing gas/doc to exist; harmless on 2.41.
     [ -d gas/doc ] || mkdir -p gas/doc
     [ -f Makefile ] || CFLAGS="-O2" CXXFLAGS="-O2" \
@@ -98,6 +140,7 @@ gcc_configure() {
     have gcc
     mkdir -p "$BUILD_DIR/gcc"
     cd "$BUILD_DIR/gcc"
+    check_prefix
     # CVA6's GCC_CONFIGURE_OPTS, verbatim. Do not add --with-arch/--with-abi (see the header),
     # and do not add --without-headers: the ordering below makes it unnecessary.
     [ -f Makefile ] || CFLAGS="-O2" CXXFLAGS="-O2" \
@@ -123,9 +166,11 @@ build_gcc() {
 
 build_newlib() {
     have newlib
+    at_pin newlib "$NEWLIB_COMMIT"
     PATH="$INSTALL_DIR/bin:$PATH"
     mkdir -p "$BUILD_DIR/newlib-$TARGET"
     cd "$BUILD_DIR/newlib-$TARGET"
+    check_prefix
     [ -f Makefile ] || CFLAGS_FOR_TARGET="-O2 -mcmodel=medany -Wno-unused-command-line-argument -Wno-implicit-function-declaration -Wno-int-conversion" \
         "$SRC_DIR/newlib/configure" \
             --target="$TARGET" --prefix="$INSTALL_DIR" \

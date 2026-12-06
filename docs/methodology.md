@@ -150,6 +150,14 @@ Recorded because each of these has to be its own commit, never folded into a cod
 - **An `-march` change.** Including adding an extension the RTL implements but `isa.yml` omits
   (`docs/isa-profile.md` §3) — that is an ISA change masquerading as a tuning change.
 - **A baseline GCC bump.** The A/B is against a stated compiler, not against "upstream".
+- **An assertion the candidate exploits and the baseline cannot see.** Added 2026-12-06 from the
+  LVX work, where it was learned the hard way. If the tuned arm acts on `#pragma GCC ivdep` or
+  `safelen` and the baseline arm cannot observe it, the measurement is of the pragma and not of the
+  compiler change — and it overstates the candidate hardest on exactly the loops where the
+  assertion matters most. **A baseline that cannot see an assertion its rival exploits is not a
+  baseline.** Either both arms see it, or neither does, or the difference is stated beside the
+  number. The same rule covers flags: two arms differing in anything but the change under test are
+  not an A/B.
 
 ## 5. Order, and why
 

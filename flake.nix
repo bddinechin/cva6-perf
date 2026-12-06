@@ -45,14 +45,19 @@
           verilator = nixpkgs-verilator.legacyPackages.${system}.verilator;
           cross = pkgs.pkgsCross.riscv64-embedded;
 
-          # The baseline arm of every A/B measurement: an unpatched riscv64-none-elf GCC, 16.2.0.
-          # CVA6's own CI keeps a fixed reference toolchain for exactly this purpose -- the comment
-          # in flows/config/compiler.yml says the benchmarks are built with `gcc-15` "on every
-          # target in CI, so that performance numbers are comparable across targets".
-          baselineToolchain = [
-            cross.buildPackages.gcc        # 16.2.0
-            cross.buildPackages.binutils   # 2.46
-            cross.newlib
+          # NOT an A/B arm, and it was wrong to call it one. nixpkgs has no bare `riscv-none-elf`
+          # multilib crossSystem -- it offers riscv32/riscv64{,-embedded,-musl} -- so this is
+          # riscv64-none-elf: a different triple, a different default arch and different multilib
+          # behaviour from the compiler CVA6's flow builds. Comparing against it would measure the
+          # triple as well as the patch.
+          #
+          # Both A/B arms are built from source by scripts/build-toolchain.sh, differing only in
+          # the GCC source. This is kept only as a quick sanity compiler for scratch work, and
+          # nothing in docs/methodology.md may be measured with it.
+          scratchToolchain = [
+            cross.buildPackages.gcc        # 16.2.0, riscv64-none-elf
+            cross.buildPackages.binutils
+            cross.newlib                   # 4.6.0, not CVA6's 4.4.0
           ];
 
           # What building GCC from source needs. The patched compiler is NOT built by overriding
@@ -100,7 +105,7 @@
           default = pkgs.mkShell {
             # Same reason as gccShell: this shell can build GCC too.
             hardeningDisable = [ "format" "fortify" ];
-            packages = baselineToolchain
+            packages = scratchToolchain
               ++ gccBuildInputs
               ++ spikeBuildInputs
               ++ (with pkgs; [
@@ -113,7 +118,7 @@
 
             shellHook = ''
               echo "gcc-cva6s: verilator $(verilator --version | cut -d' ' -f2), bender $(bender --version | cut -d' ' -f2)"
-              echo "baseline  $(riscv64-none-elf-gcc -dumpversion) (riscv64-none-elf)"
+              echo "scratch   $(riscv64-none-elf-gcc -dumpversion) (riscv64-none-elf -- NOT an A/B arm)"
               echo
               echo "  bender checkout                 materialise the CVA6 pin"
               echo "  scripts/isa-profile.py          the target's march/mabi and the ISS command"

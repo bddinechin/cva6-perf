@@ -337,6 +337,25 @@ carry.
   bundle's syllables of that steering. So **a hook returning an order rather than a slot fits both
   cores**, and CVA6S derives its slots from the order the same way LVX does.
 
+- **LMS cannot see an `ivdep`, and that is a property of GCC rather than of this plan.** Reported
+  by the `lvx-gcc` session 2026-12-06. `pass_rtl_loop_done` (`passes.def:496`) names `PROP_loops`
+  in `properties_destroyed`, so the loop structure is freed and every later
+  `loop_optimizer_init` rebuilds it through `flow_loops_find`/`alloc_loop`, where
+  `ggc_cleared_alloc` zeroes `safelen`. **No post-RA pass in GCC has ever been able to observe an
+  `ivdep` or a `safelen`.** Since §2 places LMS after reload, it inherits that blackout: every
+  loop looks as if the user asserted nothing.
+
+  A carrier that stashes the field as the structure is freed and restores it on rebuild is the
+  fix, and it is **infrastructure this project needs rather than a generic nicety** — a modulo
+  scheduler that cannot see an independence assertion refuses loops the user explicitly said were
+  safe. `docs/gcc-deliverable.md` §5a therefore admits it, as the one generic change the CVA6
+  series plausibly carries.
+
+  Note the direction of the bound while we are here: `cfgloop.h` states `safelen` as a half-open
+  range, so separations up to `safelen - 1` are safe, and an S-stage kernel's largest overlapping
+  separation is `S - 1`. The test is `safelen >= stage_count`. Getting it wrong by one in the
+  permissive direction accepts schedules that are not safe.
+
 - **The RecMII hazard, which constrains how the bypass may be modelled.** This is the sharpest
   open question and it is not optional. The generic core builds its arc set and derives RecMII up
   front, and the II ladder starts at `max(RecMII, ResMII)`. A latency that only improves when the
