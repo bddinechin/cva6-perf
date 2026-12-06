@@ -205,16 +205,66 @@ Two more hooks are implied by §3 rather than by a test: **how a register is acq
 variable expansion** (RISC-V has `regrename.cc`'s du-chains over hard registers and nothing else),
 and the intra-cycle ordering in §6.
 
+### Coexisting with SMS: decided, and the mechanism already exists
+
+Decided 2026-12-06. **CMS does not replace, extend or deprecate `modulo-sched.cc`.** The two
+coexist, and the one invariant is that *SMS and CMS are never both active on a given loop*. The
+objective behind that: if another target is convinced by CMS, it reuses it — so the pass must be
+adoptable without anything being taken away from anybody.
+
+The enforcement needs **no new flag, no option-processing change and no SMS modification**,
+because SMS already marks its own output and the post-RA passes already honour the mark:
+
+| Where | What |
+| --- | --- |
+| `modulo-sched.cc:1197-1208` | `mark_loop_unsched` — comment: *"Mark LOOP as software pipelined so the later scheduling passes don't touch it"* — sets `BB_DISABLE_SCHEDULE` on **every block of the loop body** |
+| `modulo-sched.cc:1177`, `:1192` | the prologue and epilogue destination blocks get it too |
+| `basic-block.h:174-176` | **`BB_FLAGS_TO_PRESERVE` includes `BB_DISABLE_SCHEDULE`**, so `clear_bb_flags` does not clear it. This is why it survives to post-RA where a `struct loop` field would not: SMS finalises its own loop tree at `modulo-sched.cc:1780`, and nothing between reload and `sched2` maintains one |
+| `sched-rgn.cc:3015-3020` | region predicate over the flag |
+| `sched-ebb.cc:634-635`, `:650-651` | skips marked blocks, and will not extend an EBB into one |
+| `regrename.cc:775-779` | skips them under `include_all_block_p = false`, dump message *"avoid disrupting the sms schedule of bb %d"* |
+
+**So the gate is: CMS skips any loop containing a `BB_DISABLE_SCHEDULE` block.** That is not a new
+convention invented for this — it is the established one, and `sched2` and `regrename` already do
+exactly it for exactly this reason. The upstream story reduces to "we add a pass, we touch nothing,
+and we honour the existing marker", which asks a reviewer to agree about nothing.
+
+Two notes:
+
+- **The one hole is `-freschedule-modulo-scheduled-loops`** (`common.opt:2469`,
+  `flag_resched_modulo_sched`, off by default). All three marking sites are gated on
+  `! flag_resched_modulo_sched` — including the `mark_loop_unsched` call at `:1756` — so under that
+  flag SMS deliberately leaves its kernel unmarked, and a gate on the flag alone would re-pipeline
+  it. Mutual exclusion makes this unreachable in practice, but if the gate is to be sound
+  unconditionally rather than by default it costs one extra condition and still no SMS change.
+- **It composes with MVE register acquisition for free.** `regrename_analyze (bitmap bb_mask, bool
+  include_all_block_p)` already takes the switch, and §5 notes RISC-V has `regrename.cc`'s
+  du-chains and nothing else for finding a dead hard register post-RA. Passing
+  `include_all_block_p = false` applies the same exclusion to the register-acquisition step
+  without a second mechanism.
+
 ### The upstream framing to settle before the refactor, not during
 
-`lvx-gcc` already patches `modulo-sched.cc` and `haifa-sched.cc`. So the promotion should be
-framed as **making the existing modulo scheduler usable post-register-allocation**, not as adding
-a second modulo scheduler beside it. Upstream will push back hard on the latter, and the framing
-changes the refactor's shape — which is why it is a decision and not an implementation detail.
+**Settled: a second pass, reusing nothing from `modulo-sched.cc`.** An earlier version of this
+section argued the opposite — that the promotion should be framed as making the existing modulo
+scheduler usable post-RA, because upstream would resist a second one. The decision went the other
+way, and the evidence supports it:
+
+- **SMS is dormant.** `gcc/ddg.cc`, the dependence graph the pass is built on, has had nothing but
+  copyright-year bumps since 2023. `modulo-sched.cc` since 2025 has one functional change (a
+  `doloop` condition fix, PR, 2025-04-25) and otherwise only tree-wide refactors passing through.
+- **The precedent for bypassing it is already in the tree, from the closest target.**
+  `c6x.cc:235-236` saves `flag_modulo_sched` into `c6x_flag_modulo_sched` and sets it to zero:
+  the VLIW target disabled SMS and wrote its own modulo scheduling. Of the four targets that
+  reference the flag, c6x and m68k (`:719`, `:743`) switch it *off*, and aarch64 (`:8618`) and
+  arm (`thumb2.md:1635`) only gate a `doloop_end` pattern on it. Nobody is positively relying on
+  SMS's internals.
+- And the coexistence invariant is enforced by the existing `BB_DISABLE_SCHEDULE` marker, above,
+  so "a second pass" costs upstream no new mechanism.
 
 Timing: new functionality is a stage 1 matter and GCC 17 trunk has been in general bugfixing since
-2026-11-16, so the generic pass is an April 2027 item at the earliest. `docs/pins.md` records what
-that means for the two series.
+2026-11-16, so the generic pass is an April 2027 item at the earliest. The two `sched-deps.cc`
+bug fixes above are the exception and are postable now. `docs/pins.md` records what that means.
 
 ## 6. Open items
 
