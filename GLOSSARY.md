@@ -28,10 +28,15 @@ the asymmetry is what matters.
 `docs/microarchitecture.md` §3, which is a function of what is in slot 0. *Avoid* "dual issue" as a
 verb for something the compiler does; the hardware pairs, the compiler arranges.
 
-**ALU bypass** — the same-cycle path from ALU0's result to ALU1's operands, enabled by
-`ALUBypass`. One direction only, producer-first, adjacent, and excluding `cpop`/`cpopw`. The
-property that makes a dependent ALU pair free. *Avoid* calling it forwarding without qualification;
-ordinary forwarding is not order-sensitive and this is.
+**ALU bypass** — the combinational path from ALU0's result into ALU1's operand mux, within one
+clock period, enabled by `ALUBypass`. One direction only, producer-first, adjacent, and excluding
+`cpop`/`cpopw`. The property that makes a dependent ALU pair free. *Avoid* calling it forwarding
+without qualification: ordinary forwarding moves a registered result between stages and is not
+order-sensitive, while this serially composes two ALUs inside a cycle and is. *Avoid* calling it
+macro-op fusion too — nothing is fused, and the pair still consumes two issue slots, two
+scoreboard entries, two writebacks and two commit ports (`docs/microarchitecture.md` §2). It is
+fusion-*shaped* only from the compiler's side, which is a claim about modelling and not about the
+hardware.
 
 **Pipeline model** — a GCC `.md` file of `define_insn_reservation` and `define_bypass` driving the
 DFA scheduler. Here, `cva6s.md`. *Avoid* "machine description" alone, which names the whole of

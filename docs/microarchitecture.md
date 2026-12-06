@@ -75,6 +75,128 @@ And from `core/ex_stage.sv:510-514`, the second ALU has no writeback port of its
 the FPU's. `fpu_valid_o = fpu_valid || |alu2_valid_i`, and `fpu_early_valid_i` sets
 `fus_busy[0].alu2`. **An FP result in flight takes the second ALU slot away.**
 
+### The ALU0 → ALU1 bypass, in detail
+
+Worth setting out at length, because "bypass" undersells it and the name misleads.
+
+**It is not a pipeline bypass.** Ordinary forwarding routes a *registered* result from a later
+stage back to an earlier one, cutting a latency from N cycles to 1. This routes ALU0's
+**combinational output** into ALU1's operand mux inside the same clock period —
+`core/alu_wrapper.sv`, in an `always_comb`:
+
+```systemverilog
+fu_data_bypass = fu_data_i[1];
+if (alu_bypass_i.rs1_from_rd) fu_data_bypass.operand_a = result_o[0];
+if (alu_bypass_i.rs2_from_rd) fu_data_bypass.operand_b = result_o[0];
+```
+
+`result_o[0]` is ALU0's result and `fu_data_bypass` is ALU1's input, so within one cycle:
+
+```
+  operands ──> ALU0 ──> result_o[0] ──┬──> writeback (slot 0)
+                                      │
+                                      └──> mux ──> ALU1 ──> result_o[1]
+  operands ──────────────────────────────> mux
+```
+
+The two ALUs are **serially composed within one clock period**. The producer's latency *as seen by
+the consumer* is not 1 cycle, it is **zero**: two dependent instructions execute and retire in the
+same cycle. `alu_bypass_t` is two bits — `rs1_from_rd`, `rs2_from_rd` (`core/include/ariane_pkg.sv:532-534`)
+— so it can feed either or both of ALU1's operands. `add t0,a,b` then `add t1,t0,t0` fires both.
+
+**It fires only when all of these hold** (`core/issue_read_operands.sv`):
+
+1. `ALUBypass = 1` and `SuperscalarEn = 1`. Both hold for this target (§1), and
+   `build_config_pkg.sv:61` makes `ALUBypass` conditional on `SuperscalarEn`.
+2. Both slots are ALU ops and neither is `cpop`/`cpopw` — line 311:
+   ```systemverilog
+   assign is_alu_bypass =
+     (issue_instr_i[0].fu == ALU && issue_instr_i[1].fu == ALU) &&
+     !((issue_instr_i[0].op inside {CPOP, CPOPW}) || (issue_instr_i[1].op inside {CPOP, CPOPW}));
+   ```
+3. A real RAW across the slots: `rs1` or `rs2` of slot 1 equals `rd` of slot 0, non-zero, same
+   register file class, and slot 1 is not taking an immediate in that position (lines 619-643).
+4. **The pair actually co-issues** — line 1055 is what makes this strict:
+   ```systemverilog
+   assign alu_bypass_n = &issue_ack_o ? alu_bypass : '0;
+   ```
+   `&issue_ack_o` is the AND-reduction over both slots. If only slot 0 issued, the bypass is
+   zeroed. `alu_bypass_q` then carries it across the issue→EX boundary, so it is live in the cycle
+   where both instructions execute.
+
+**Why it is an ordering property and not a latency.** There is no `result_o[1]` → ALU0 path; the
+mux exists only on ALU1's inputs. Slot 0 takes the earlier instruction in program order, so the
+bypass fires only when *the producer immediately precedes the consumer in program order and the
+two issue as a pair*. Swap them, or separate them by one instruction, and nothing forwards. This
+is why it cannot be expressed as a `define_bypass`, which is keyed on instruction types and yields
+a latency: the benefit here is a function of slot assignment and adjacency, which are facts about
+the schedule rather than about the pair.
+
+**What it costs when it does not fire.** The `else` branches at lines 626 and 638 raise
+`stall_raw[1]`: slot 1 does not issue and goes alone the next cycle. So the ALU-to-ALU case is the
+*only* exception the hardware makes — `load`→use, `mul`→use and FP→use all lose the pair.
+
+**Why `cpop` is carved out.** `alu2_i` has two operand sources: `.fu_data_i(fu_data_bypass)`,
+muxed, and `.fu_data_cpop_i(fu_data_i[1])`, which is the raw unmuxed input. The popcount datapath
+takes its operand on a port the mux does not reach — almost certainly timing, since popcount is
+the long pole in that ALU and another mux in front of it would eat the frequency the whole
+construct is spending.
+
+**What it buys.** Dependent ALU chains are ubiquitous: address arithmetic, shift-add sequences,
+Zba's `sh1add`/`sh2add`, bit manipulation. Without this they serialise to 1 IPC on a two-wide
+machine and the second slot idles on exactly the code that most wants it. This is the mechanism
+that recovers issue width on dependent code, and it is why operand forwarding is one of the three
+improvements the CVA6S+ paper counts.
+
+**What it costs.** Two ALUs in series in one clock period is a long path. That `ALUBypass` is a
+parameter at all, and that `cpop` is excluded, both point at the frequency being paid for. And
+per the paragraph above this one, an in-flight FP result takes ALU1 — and with it the bypass —
+away entirely.
+
+### Is it macro-op fusion?
+
+A reasonable reading, and the answer is **no on the mechanism, yes on the part that matters to a
+compiler** — which makes the question more useful than a flat answer either way.
+
+**Not fusion, mechanically.** Nothing is fused. The two instructions stay separate everywhere:
+
+| | real macro-op fusion | the CVA6S bypass |
+| --- | --- | --- |
+| detected at | decode or predecode | **issue** (`issue_read_operands.sv`) |
+| issue slots used | one | **two** |
+| scoreboard entries | one | **two** |
+| writeback ports | one | **two** — ALU0's own, and ALU1 on the FPU's |
+| commit ports | one | **two** (`NrCommitPorts: 2`) |
+| the producer's `rd` | often never materialised | **written to the register file** |
+| what the pair becomes | a single internal operation | still two operations, plus 2 bits of mux control |
+
+Resource consumption is *unchanged*. Fusion's win is that the pair gets cheaper; this bypass's win
+is only that the pair stops being serialised. A better descriptive name is dependent-pair
+chaining, or same-cycle ALU cascading.
+
+**But fusion-like in every respect a compiler sees.** Both are pattern-matched on an *adjacent,
+ordered* pair with type restrictions; both are invisible to the ISA; and both are produced by
+instruction *placement* rather than instruction selection — so the compiler's job has the same
+shape in both cases. GCC's mechanism for "keep this pair adjacent because the hardware rewards it"
+is exactly the macro-fusion hook, `TARGET_SCHED_MACRO_FUSION_PAIR_P`, documented in `target.def`
+as: *"the scheduler will put them into a sched group, and they will not be scheduled apart"*,
+implemented as `SCHED_GROUP_P (insn) = 1` at `sched-deps.cc:2872` and `:2881`, and consulted when
+both insns are `single_set` — which two ALU ops are. RISC-V already has the infrastructure in
+`gcc/config/riscv/riscv-fusion.cc` and `fusible_ops` in `riscv_tune_param`.
+
+So the reading is wrong about the hardware and right about the modelling, and the modelling is the
+actionable half: `docs/gcc-deliverable.md` §4 carries it as a candidate representation. Note also
+that the fusion hook supplies **adjacency without touching latency**, which is precisely the
+"model it optimistically and make adjacency a constraint" option that `docs/lms.md` §6 records —
+reached with existing generic machinery rather than anything new.
+
+**One caveat before adopting the framing.** `SCHED_GROUP_P` is a *hard* constraint: the scheduler
+then cannot separate the pair even where separating them would be better — slotting a load between
+them, say. Real fusion makes a pair unconditionally cheaper, so gluing it is always safe. This
+bypass only pays *if the pair co-issues*, and §3's table has cases where it will not. Treating it
+as fusion therefore risks over-constraining the scheduler, and how often that costs more than the
+bypass gains is unmeasured.
+
 ## 3. The pairing table
 
 This is the authoritative statement of what may dual-issue with what, from the `fus_busy[1]`

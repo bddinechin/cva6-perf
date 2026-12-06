@@ -78,10 +78,25 @@ candidate answers, none chosen yet:
    emitted first when both are ALU ops. This is where the ordering condition can actually live.
 3. Two reservation classes for ALU ops — one for slot 0, one for slot 1 — so the automaton itself
    distinguishes the slots, and let `define_bypass` apply only between them.
+4. **`TARGET_SCHED_MACRO_FUSION_PAIR_P`**, reusing the fusion machinery RISC-V already has in
+   `riscv-fusion.cc`. `target.def` documents the hook as putting the pair "into a sched group" so
+   they "will not be scheduled apart" (`SCHED_GROUP_P (insn) = 1`, `sched-deps.cc:2872`/`:2881`),
+   consulted when both insns are `single_set` — which two ALU ops are. The construct is **not**
+   macro-op fusion in hardware terms (`docs/microarchitecture.md` §2 sets out why: two issue
+   slots, two scoreboard entries, two writebacks, the producer's `rd` actually written), but it is
+   fusion-shaped from the scheduler's side, and this hook is GCC's existing way to say "keep these
+   two adjacent because the hardware rewards it".
 
-(3) is the most faithful and the most likely to deadlock the automaton if written carelessly. This
+(3) is the most faithful and the most likely to deadlock the automaton if written carelessly; (4)
+is the cheapest and reuses machinery that already exists. This
 is the main design question in `cva6s.md` and should be settled with the pipeline checker and a
 hand-written micro-benchmark before anything else in §3 is filled in.
+
+Option (4) deserves a caveat the others do not: `SCHED_GROUP_P` is a *hard* constraint, so the
+scheduler then cannot separate the pair even where separating them pays — slotting a load between
+them, say. Real fusion makes a pair unconditionally cheaper, so gluing it is always safe; this
+bypass pays only if the pair co-issues, and §3's pairing table has cases where it will not. How
+often that over-constraint costs more than the bypass gains is unmeasured.
 
 **It is also the same question the modulo scheduler asks.** `docs/lms.md` §6 records the
 constraint from the LVX engine: a modulo scheduler derives RecMII from its arc set up front, so a
