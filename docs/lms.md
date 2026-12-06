@@ -132,7 +132,9 @@ Recorded so it can be argued with rather than assumed:
 - **Side-exit compensation is the real cost**, and it is what scales with the number of exits. An
   exit taken from the middle of a pipelined kernel leaves in-flight future iterations that must be
   completed or undone in the off-trace block. This, not the scheduling, is where superblock modulo
-  scheduling without predication gets expensive.
+  scheduling without predication gets expensive — **and it is already implemented** in `lvx-gcc`,
+  whose suite carries `lms-exit-liveout.c` and `lms-exit-liveout-sink.c`. §5 revises the plan
+  accordingly: this is not a problem to solve here.
 - **No rotating registers**, so MVE by kernel unrolling, with the unroll factor driven by the
   longest lifetime over II.
 - **No speculative loads**, so a while-loop kernel cannot hoist a load above the exit test
@@ -141,14 +143,57 @@ Recorded so it can be argued with rather than assumed:
 Each of these is a simplification that costs performance and is taken on purpose. Which of them
 is the first to be worth reversing is a measurement, not a judgement.
 
-## 5. Order of work
+## 5. Order of work, and where the implementation comes from
 
-1. `cva6s.md` and `cva6s_tune_info` first (`docs/gcc-deliverable.md`). LMS consumes the DFA; a
-   modulo scheduler against a wrong machine model produces a confidently wrong II.
+Revised 2026-12-06. This is not a from-scratch pass. **An LMS implementation already exists** in
+`bddinechin/gcc` on branch `lvx-gcc`, as `gcc/config/lvx/lvx-lms.{cc,h}` registered through
+`gcc/config/lvx/lvx-passes.def`, with six test cases under `gcc/testsuite/gcc.target/lvx/`. It
+also patches three generic files — `gcc/haifa-sched.cc`, `gcc/modulo-sched.cc`,
+`gcc/sched-deps.cc` — so it already leans on the shared scheduler infrastructure rather than
+duplicating it.
+
+The plan is therefore to **refactor that implementation and promote its core to a
+target-independent pass**, with CVA6S as the second consumer. The order:
+
+1. `cva6s.md` and `cva6s_tune_info` first (`docs/gcc-deliverable.md`), on `cva6-gcc`. LMS consumes
+   the DFA; a modulo scheduler against a wrong machine model produces a confidently wrong II. This
+   is also where the hook requirement in §6 gets discovered rather than guessed.
 2. The measurement loop standing up (`docs/methodology.md`), with a baseline recorded. An II
    improvement that does not show up in `mcycle` is the normal outcome on a machine with one LSU,
    and there is no way to know that without the baseline.
-3. LMS.
+3. The refactor, in `lvx-gcc`: split the core out, leaving a hook surface.
+4. CVA6S as the generic pass's second consumer.
+
+**Why that order is structural and not just a preference.** A pass extracted from one target is
+target-independent by assertion; the hook surface is discovered by a second consumer. CVA6S is an
+unusually good second consumer because it differs from LVX on exactly the axes a modulo
+scheduler's target dependence lives on: no predication, no rotating registers, asymmetric issue
+slots, one LSU.
+
+### Where the hook boundary probably falls
+
+Read off the existing suite's names, so this is a hypothesis with evidence rather than a guess:
+
+| `lvx-gcc` test | Likely side of the boundary |
+| --- | --- |
+| `sched-predication-spec-cache.c` | **LVX.** Predication and speculation; RISC-V has neither. The clearest thing that must become a hook |
+| `lms-exit-liveout.c`, `lms-exit-liveout-sink.c` | **generic.** Side-exit live-out handling is shaped by the CFG, not the ISA |
+| `lms-index-iv.c`, `lms-tie-wraps.c`, `lms-wide-halves.c` | **generic**, on their names — induction variables, register tying across the wrap, multi-register values |
+
+Two more hooks are implied by §3 rather than by a test: **how a register is acquired for modulo
+variable expansion** (LVX may have rotating registers; RISC-V has `regrename.cc`'s du-chains over
+hard registers and nothing else), and the intra-cycle slot ordering in §6.
+
+### The upstream framing to settle before the refactor, not during
+
+`lvx-gcc` already patches `modulo-sched.cc` and `haifa-sched.cc`. So the promotion should be
+framed as **making the existing modulo scheduler usable post-register-allocation**, not as adding
+a second modulo scheduler beside it. Upstream will push back hard on the latter, and the framing
+changes the refactor's shape — which is why it is a decision and not an implementation detail.
+
+Timing: new functionality is a stage 1 matter and GCC 17 trunk has been in general bugfixing since
+2026-11-16, so the generic pass is an April 2027 item at the earliest. `docs/pins.md` records what
+that means for the two series.
 
 ## 6. Open items
 
@@ -157,7 +202,13 @@ is the first to be worth reversing is a measurement, not a judgement.
   reorder a producer/consumer pair and lose it. Whether sched2 must skip LMS-produced kernels, or
   whether the DFA can be written so it has no reason to reorder them, is undecided and is the
   first real design question.
-- **How much compensation code a superblock kernel actually costs**, per side exit, and at what
-  exit count it stops paying. §4 names this as the dominant cost but puts no number on it.
+- **How much compensation code a superblock kernel actually costs on this target**, per side exit,
+  and at what exit count it stops paying. The mechanism exists in `lvx-gcc`; the cost on a
+  two-wide machine with one LSU is a different number and is unmeasured.
+- **The intra-cycle slot ordering hook.** The ALU0→ALU1 bypass in §3 is an *ordering* property,
+  so the kernel's slot assignment is part of the result and not a consequence of it. A generic
+  modulo scheduler emits a cycle assignment; this target needs more than that. It is the same
+  property `docs/gcc-deliverable.md` §4 identifies as inexpressible in `define_bypass`, which is
+  the concrete sense in which step 1 of §5 produces a requirement for step 3.
 - No measurement of how many loops in the benchmark set are even candidates. Worth doing before
   the pass, not after.

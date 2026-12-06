@@ -24,7 +24,7 @@ fork, and they differ only in source.
 | Verilator | **5.050**, via nixpkgs `ca62b9d68eb8` | CVA6 pins exactly this in `verif/regress/install-verilator.sh`. 5.050 lived in nixpkgs between `ca62b9d68eb8` (2026-07-15) and `bf22633f5b22` (2026-09-06); nixos-unstable is now at 5.054 and nixos-25.11 at 5.040, so neither channel reproduces it. Pinned apart from everything else, and bumped only when CVA6 bumps its own |
 | nixpkgs | `nixos-unstable` | the only channel with a recent enough `pkgsCross.riscv64-embedded` GCC (16.2.0) to be a credible baseline, and it carries `bender` 0.32.1 |
 | Baseline GCC | nixpkgs `pkgsCross.riscv64-embedded.buildPackages.gcc`, 16.2.0 | the A/B reference. CVA6's own CI uses a `gcc-15` reference toolchain for the same purpose (`flows/config/compiler.yml`); 16.2.0 is a release branch and closer to what the patch will be reviewed against |
-| GCC upstream base | **undecided**; `gcc-mirror/gcc` @ `8ec9415a039347fa72f4ebbd35cc565965fffbd9`, `BASE-VER` 17.0.0 (2026-12-06) is trunk at the time of writing, and the fork's own `master`/`trunk` sit at `e64a38ccd203` (2026-08-02) | the base for the `cva6-gcc` branch. See § below: the fork also carries `lvx-gcc`, which already has the LMS work to simplify from |
+| GCC upstream base | `gcc-mirror/gcc` @ `cfbb80afc7be9a447a175cb44ac74cd28ea08d8d`, `BASE-VER` 17.0.0 (2026-12-06) | the base of `cva6-gcc`. The fork's `master` was fast-forwarded to it from upstream — a fast-forward, so the fork's history carries no merge — and the branch was cut from there. **Trunk, not `lvx-gcc`**: see "Why `cva6-gcc` is cut from trunk" below |
 | Spike | CVA6's vendored tree, `verif/core-v-verif/vendor/riscv/riscv-isa-sim` | `verif/regress/install-spike.sh` builds this one and it already captures the intended Spike configuration. The flake provides the build dependencies, not a Spike |
 
 ## Two things deliberately not pinned here
@@ -37,6 +37,40 @@ fork, and they differ only in source.
   Verilator model rather than a substitute for it — `docs/methodology.md` §2 says what for. A
   licensed tool is a local installation with its own environment, so the flake provides everything
   else and the shell inherits it from the machine.
+
+## Why `cva6-gcc` is cut from trunk and not from `lvx-gcc`
+
+Decided 2026-12-06, and worth recording because the opposite was proposed first.
+
+The fork already carries `lvx-gcc`, whose head commit is LMS work — so branching from it would
+inherit the implementation that this project's LMS is meant to be a simplification of. That is a
+real attraction and it was the wrong call anyway, for two reasons.
+
+**The scheduling model comes first and has no LVX content in it.** `cva6s.md`, a `tune_info` and
+one `RISCV_TUNE` line are additive against upstream (`docs/gcc-deliverable.md` §2). A branch
+carrying `gcc/config/lvx` — 47 files — and sitting 953 commits behind trunk costs that work
+everything and buys it nothing.
+
+**The LMS refactor's deliverable is a patch series against trunk, not a branch state.** The plan
+is to refactor LMS in `lvx-gcc` and promote its core to a target-independent pass. A branch does
+not have to descend from `lvx-gcc` to receive a pass that lives in `gcc/` — it takes the series
+when the series exists. So the dependency between the two lines of work is one-way and late, and
+the branch topology should not encode it as a chain:
+
+| Branch | Base | Carries | Submittable as |
+| --- | --- | --- | --- |
+| `cva6-gcc` | `master`, i.e. trunk at `cfbb80afc7be` | the scheduling model | its own series, alone |
+| `lvx-gcc` | unchanged | the refactor, where the implementation and its six LMS tests live | the extracted generic pass, as a series against trunk |
+| a third, later | `cva6-gcc` plus that series | CVA6S as the generic pass's second consumer | — |
+
+`trunk` in the fork is a separate stale branch at `e64a38ccd203` (2026-08-02) and was left alone;
+`master` is the one that was refreshed, since it is the fork's default and upstream's.
+
+**Timing.** GCC 17 trunk has been in general bugfixing since 2026-11-16, and new functionality is
+a stage 1 matter, so the next window is roughly April 2027 once GCC 17 ships. That is the runway
+for the measurement work in `docs/methodology.md`: the aim is a `-mtune=cva6s` series ready when
+stage 1 opens. The target-independent pass is a later stage 1 regardless, because it needs the
+second-consumer evidence first.
 
 ## Bumping a pin
 
@@ -54,15 +88,8 @@ fork, and they differ only in source.
 ## Open items
 
 - `Bender.lock` does not exist yet; nothing has been resolved.
-- **The base of `cva6-gcc` is undecided**, and it is not a cosmetic choice:
-
-  | Base | For | Against |
-  | --- | --- | --- |
-  | the fork's `master`/`trunk`, `e64a38ccd203` | close to submittable; nothing foreign in the tree | four months behind upstream trunk, and carries no LMS to simplify from |
-  | `lvx-gcc`, `3bad0841c4a9` | **already has the LVX LMS**, which is the thing being simplified | 599 commits ahead and **953 behind** `master`, 109 files changed, and a whole `gcc/config/lvx` backend that cannot go upstream with a RISC-V `-mtune` |
-
-  The branch does not exist yet and `flake.nix` does not name the fork, so nothing depends on
-  the answer until it is given.
+- `flake.nix` does not yet name the fork, so the two GCCs it is supposed to provide are still
+  one. The branch exists and is at its base, so nothing has diverged yet to provide.
 - **Licensing is unsettled.** The harness and documents here are Apache-2.0. The GCC changes are
   GPL-3.0-or-later by necessity and live in the fork, which keeps the two apart — but whether
   this repository should carry the exported patch series for publication, and under which

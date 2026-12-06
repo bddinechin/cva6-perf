@@ -15,7 +15,7 @@ the RTL is pinned through Bender, and the compiler lives in a fork pinned throug
 | --- | --- |
 | `docs/microarchitecture.md` | What CVA6S is, read out of the pinned RTL rather than the paper: the derived superscalar parameters, the two non-interchangeable ALUs, **the dual-issue pairing table**, latency, and what each fact becomes in GCC |
 | `docs/gcc-deliverable.md` | The change itself — `cva6s.md`, `cva6s_tune_info`, one `RISCV_TUNE` line — field by field, with the open fields marked as open; and why the ALU bypass is an ordering property that `define_bypass` cannot express |
-| `docs/lms.md` | Late Modulo Scheduling: why GCC's `-fmodulo-sched` is neither late nor applicable here, where the new pass goes and what GCC already provides for superblock bodies |
+| `docs/lms.md` | Late Modulo Scheduling: why GCC's `-fmodulo-sched` is neither late nor applicable here, where the pass goes, and how an existing LVX implementation gets its core promoted to a target-independent pass with CVA6S as the second consumer |
 | `docs/isa-profile.md` | The ISA profile and the ISS: how to run Spike constrained to the target's own extension profile, and the five things the RTL implements that `march` does not expose |
 | `docs/methodology.md` | How a code generator change gets measured: the upstream A/B mechanism, the three rungs, which simulator and what the second one is for, and what invalidates a number |
 | `docs/pins.md` | What is pinned where and why, and how a pin moves |
@@ -51,8 +51,9 @@ Every command in these documents is read from the pinned recipe sources rather t
 transcript, and every document's last section says what in it is unverified. The flake evaluates
 and the two gates pass; that is the extent of what is proven.
 
-The branch `cva6-gcc` of the fork `bddinechin/gcc` does not exist yet, and its base is
-undecided — `docs/pins.md` records the two candidates and what each costs.
+The compiler branch is `bddinechin/gcc` at `cva6-gcc`, cut from trunk at
+`cfbb80afc7be` (`BASE-VER` 17.0.0) and currently identical to it. `flake.nix` does not name it
+yet, so the two GCCs it is meant to provide are still one.
 
 ## Order of work
 
@@ -63,7 +64,7 @@ undecided — `docs/pins.md` records the two candidates and what each costs.
    cross-check each other.
 3. `cva6s_tune_info`, filling in `docs/gcc-deliverable.md` §3's open fields, each with the
    measurement that produced it.
-4. LMS.
+4. LMS — a refactor of the existing `lvx-gcc` implementation, not a new pass. `docs/lms.md` §5.
 
 ## Licence
 
