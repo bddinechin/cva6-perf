@@ -3,9 +3,15 @@
 Tuning the GCC RISC-V code generator to **CVA6S**, the dual-issue in-order superscalar
 configuration of the OpenHW CVA6 core, and adding **Late Modulo Scheduling** for its inner loops.
 
-Upstream GCC has pipeline models for seventeen RISC-V microarchitectures and none for CVA6, so
-compiling for this core today means `-mtune=generic` — a machine model with no second issue slot
-in it. The work is additive against upstream rather than a change to anything.
+**The recipient is the OpenHW Foundation.** CVA6 already applies a GCC tune patch downstream
+through `util/toolchain-builder`; the deliverable here is a patch set that supersedes it. Upstream
+GCC has pipeline models for seventeen RISC-V microarchitectures and none for CVA6, so compiling
+for this core today means `-mtune=generic` — a machine model with no second issue slot in it.
+
+**The inclusion test is narrow and deliberate:** a change goes in only if CVA6 needs it, meaning
+it describes CVA6's microarchitecture or it is an optimization directly targeting that
+microarchitecture. `docs/gcc-deliverable.md` §5a states it and works it through case by case,
+including what that rules *out*.
 
 This repository holds **the record, the pins and the harness**. It holds no RTL and no GCC source:
 the RTL is pinned through Bender, and the compiler lives in a fork pinned through Nix
@@ -64,11 +70,16 @@ yet, so the two GCCs it is meant to provide are still one.
    cross-check each other.
 3. `openhw_cv64a6s_tune_info`, filling in `docs/gcc-deliverable.md` §3's open fields, each with the
    measurement that produced it.
-4. LMS — a refactor of the existing `lvx-gcc` implementation, not a new pass. `docs/lms.md` §5.
+4. LMS — a refactor of the existing `lvx-gcc` implementation, not a new pass, and pared to the
+   minimum CVA6 needs. `docs/lms.md` §5.
+
+No step is sequenced around GCC's release calendar: a patch applied by CVA6's `toolchain-builder`
+has no stage gate. That was an earlier assumption and `docs/pins.md` records its withdrawal.
 
 ## Licence
 
 The harness, the scripts and these documents are Apache-2.0. The GCC changes are
-GPL-3.0-or-later and live in the fork, which keeps the boundary visible; GCC accepts DCO
-sign-off, so no copyright assignment is involved. Whether this repository should also carry the
-exported patch series for publication is undecided — `docs/pins.md`.
+GPL-3.0-or-later and live in the fork (`bddinechin/gcc`, branch `cva6-gcc`), which keeps the
+boundary visible. The deliverable is an exported patch set, on the same footing as the patch CVA6
+already carries in its own Apache-2.0 repository. GCC accepts DCO sign-off, so no copyright
+assignment is involved should any of it also go upstream.

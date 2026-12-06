@@ -255,7 +255,7 @@ Two notes:
   `include_all_block_p = false` applies the same exclusion to the register-acquisition step
   without a second mechanism.
 
-### The upstream framing to settle before the refactor, not during
+### The recipient is OpenHW, which changes the framing
 
 **Settled: a second pass, reusing nothing from `modulo-sched.cc`.** An earlier version of this
 section argued the opposite — that the promotion should be framed as making the existing modulo
@@ -274,9 +274,26 @@ way, and the evidence supports it:
 - And the coexistence invariant is enforced by the existing `BB_DISABLE_SCHEDULE` marker, above,
   so "a second pass" costs upstream no new mechanism.
 
-Timing: new functionality is a stage 1 matter and GCC 17 trunk has been in general bugfixing since
-2026-11-16, so the generic pass is an April 2027 item at the earliest. The two `sched-deps.cc`
-bug fixes above are the exception and are postable now. `docs/pins.md` records what that means.
+**Timing, corrected 2026-12-06.** Earlier versions of this section put the generic pass behind GCC
+stage 1 (≈ April 2027). That is no longer the governing constraint: `docs/gcc-deliverable.md` §5a
+records the recipient as the OpenHW Foundation, and a patch applied by CVA6's `toolchain-builder`
+has no release-cycle gate. The stage calendar matters only if and when any of this is also
+submitted to GCC — worth keeping the work in a shape that permits it, but not worth sequencing
+around.
+
+The two `sched-deps.cc` bug fixes are the one piece that *should* go to GCC directly rather than
+through OpenHW, because they are not CVA6 changes: they are generic bugs on the `DO_PREDICATION`
+path, which CVA6 does not take. §5a's inclusion test puts them out of this contribution and into
+their own patches, and as bug fixes they need no window.
+
+**What the OpenHW recipient means for the promotion itself.** The argument for a second pass
+rather than extending SMS was aimed at GCC reviewers. OpenHW is a different audience with a
+different question: not "why two modulo schedulers in GCC" but "what does this foundation now have
+to maintain". That makes the case *stronger*, not weaker — the pass touches nothing upstream owns,
+coexists with SMS through a marker SMS already sets, and can be dropped without unpicking
+anything. But it also raises the bar §5a sets: the generic core must be the minimum CVA6 needs,
+with each hook traceable to a CVA6 requirement, because every line of it becomes OpenHW's to
+carry.
 
 ## 6. Open items
 

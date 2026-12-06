@@ -78,11 +78,13 @@ the branch topology should not encode it as a chain:
 `trunk` in the fork is a separate stale branch at `e64a38ccd203` (2026-08-02) and was left alone;
 `master` is the one that was refreshed, since it is the fork's default and upstream's.
 
-**Timing.** GCC 17 trunk has been in general bugfixing since 2026-11-16, and new functionality is
-a stage 1 matter, so the next window is roughly April 2027 once GCC 17 ships. That is the runway
-for the measurement work in `docs/methodology.md`: the aim is a `-mtune=openhw-cv64a6s` series ready when
-stage 1 opens. The target-independent pass is a later stage 1 regardless, because it needs the
-second-consumer evidence first.
+**Timing — superseded 2026-12-06.** This paragraph used to put the plan behind GCC's stage 1
+(≈ April 2027, GCC 17 having been in general bugfixing since 2026-11-16). The recipient is now
+the OpenHW Foundation (`docs/gcc-deliverable.md` §5a), and a patch applied by CVA6's
+`toolchain-builder` has no release-cycle gate, so nothing here is sequenced around the GCC
+calendar. The measurement work in `docs/methodology.md` now paces itself rather than a release
+date. The stage calendar re-applies only to the two generic `sched-deps.cc` bug fixes, which go to
+GCC directly and, being bug fixes, need no window anyway.
 
 ## Bumping a pin
 

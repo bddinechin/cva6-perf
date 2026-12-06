@@ -219,6 +219,55 @@ An incomplete DFA silently falls back for the unmatched types, which is exactly 
 produces a plausible-looking but wrong schedule. Running this is one line in CI and needs nothing
 licensed — see `.github/workflows/checks.yml`.
 
+## 5a. Who this is for, and the test for what goes in
+
+**Decided 2026-12-06. The recipient is the OpenHW Foundation, not the GCC project.** That is a
+change of plan and it changes several things recorded earlier in this repository.
+
+**It fits what OpenHW already does.** CVA6 carries `util/toolchain-builder/gcc-cva6-tune.patch`
+and applies it downstream by hand (§1a), to whatever GCC the toolchain builder fetches — the
+`gcc-master-baremetal` config tracks `master`. So the natural deliverable is a patch set
+contributed to the CVA6 repository, superseding that patch, and it does not wait on anything.
+
+**The biggest consequence: the GCC release calendar stops governing.** Earlier versions of these
+documents put the whole plan behind GCC's stage 1 (≈ April 2027) because a new `-mtune` and a new
+target-independent pass are both new functionality. A downstream patch applied by
+`toolchain-builder` has no such gate. Upstreaming remains desirable and the work should stay in a
+shape that permits it, but it is no longer the critical path, and no part of the plan should be
+sequenced around it.
+
+### The inclusion test
+
+**A change goes in only if CVA6 needs it.** Concretely: it describes CVA6's microarchitecture, or
+it is an optimization that directly targets that microarchitecture — superblock scheduling and
+modulo scheduling being the two named examples. Everything else is somebody else's patch.
+
+Applied to what is already decided:
+
+| | |
+| --- | --- |
+| **In** — `openhw-cv64a6s.md`, `openhw_cv64a6s_tune_info`, the `RISCV_TUNE` line, the enum, the `include` | they *are* the microarchitecture description |
+| **In** — a `RISCV_CORE` entry with CVA6's `mvendorid`/`marchid` | identifies the core; §2 |
+| **In** — superblock scheduling enablement | an optimization targeting a two-wide in-order machine; `docs/lms.md` |
+| **In** — modulo scheduling, *including* the target-independent core it requires | the borderline case, and it resolves inwards: CVA6 cannot have modulo scheduling without a pass to do it. But it goes in as *the minimum CVA6 needs*, with every hook justified by a CVA6 requirement and no residue from the target it was extracted from (`docs/lms.md` §5) |
+| **Out** — the LVX backend and anything under `gcc/config/lvx` | another target |
+| **Out** — modifications to upstream's SMS (`modulo-sched.cc`, `ddg.cc`, the `-fmodulo-sched-*` flags, the `reorder2_reconsider_disabled_bb_p` hook) | CVA6 does not use SMS; it only has to coexist with it, which `docs/lms.md` achieves with the existing `BB_DISABLE_SCHEDULE` marker and no change to SMS at all. Removed from the KVX tree on 2026-12-06 for this reason |
+| **Out** — the complex-number representation work (target hooks for complex RTL, `pass_remap_complex`, moving `pass_lower_complex` past the vectorizer) | nothing to do with CVA6. Removed from the KVX tree on 2026-12-06 |
+| **Out** — the two generic `sched-deps.cc` fixes (`spec_dependency_cache` NULL base, `add_dependence` calling `REGNO` on a non-register condition) | real bugs, and the second one does reach any target without condition codes. But they are on the `DO_PREDICATION` path, which CVA6 does not take. **These go to GCC directly, as their own bug-fix patches** — `docs/lms.md` notes they need no release-cycle window |
+| **Out** — changing `RISCV_TUNE_STRING_DEFAULT` to this core | a vendor-toolchain decision, not a core description. A CVA6 SDK may want it; the contribution must not |
+
+The test has teeth in one direction worth stating: **it is not "everything we have that works".** A
+patch set containing a second target, a reworked SMS and a complex-number rewrite is not a CVA6
+contribution with extras, it is four contributions a reviewer has to separate — and the reviewer
+here is a foundation that has to maintain whatever it takes.
+
+### What this does not change
+
+The naming (§2a) stays `openhw-cv64a6s`. The vendor prefix is arguably redundant in OpenHW's own
+repository, but the family-against-configuration argument is unaffected by who receives it, and
+keeping an upstream-shaped name costs nothing and avoids a rename if the work is ever submitted to
+GCC. The `s` still carries the configuration.
+
 ## 6. Where the source lives
 
 **`bddinechin/gcc`, branch `cva6-gcc`**, a fork of `gcc-mirror/gcc` with the upstream base recorded
@@ -231,10 +280,16 @@ This repository pins that fork in `flake.nix` and holds no GCC source. The two r
 - The flake names **two** GCCs, baseline and fork, differing only in source. That is what makes
   an A/B measurement meaningful, and it only works if the fork is a pin like any other.
 - GCC is GPL-3.0-or-later; the harness here is Apache-2.0. Keeping them in separate repositories
-  keeps that boundary where it is visible. `docs/pins.md` records that whether this repository
-  should also carry the exported patch series for publication is undecided.
+  keeps that boundary where it is visible.
 
-GCC accepts DCO sign-off, so no copyright assignment is needed.
+**The deliverable to OpenHW is an exported patch set**, in the shape their
+`util/toolchain-builder/gcc-cva6-tune.patch` already has — so §5a's recipient decision settles
+what `docs/pins.md` previously left open about publishing a series here: the series is the
+product, and the fork is where it is developed. Note that CVA6's repository is Apache-2.0 while a
+GCC patch is GPL-3.0-or-later; the existing patch sits there on exactly that footing, so the
+precedent is theirs and established.
+
+GCC accepts DCO sign-off, so no copyright assignment is needed should any of it also go upstream.
 
 ## 7. Open items
 
