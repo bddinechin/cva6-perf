@@ -19,6 +19,53 @@ representation of the second slot at all.
 So the work is additive against upstream rather than a change to anything, which is the easiest
 kind of contribution to land.
 
+## 1a. There is already a `cva6` tune patch, and it is instructive
+
+**Found 2026-12-06.** CVA6 ships `util/toolchain-builder/gcc-cva6-tune.patch`, applied by hand per
+its README (`cd src/gcc && git apply ../../gcc-cva6-tune.patch`). It adds `cva6.md`, a
+`cva6_tune_info`, a `RISCV_TUNE("cva6", ...)` line and the enum/attr/include plumbing — so §2's
+shape is confirmed a third time. It is **not** in GCC; it lives in the CVA6 tree and is applied
+downstream.
+
+It cannot be the starting point, for one hard reason and one soft one. Hard: it is written against
+a GCC whose `enum riscv_microarchitecture_type` is `{generic, sifive_7}` and whose `riscv.md` tune
+attribute is `"generic,sifive_7"` — GCC 13 vintage. Trunk has seventeen entries, so the patch does
+not apply. Soft: `cva6.md` carries `FIXME use a realistic duration instead of 42` for both `idiv`
+(42) and every FP operation (42), and its `cva6_tune_info` says `int_mul = 4` where its own DFA
+says the multiply reservation is 2 — internally inconsistent, and both numbers disagree with the
+RTL (`docs/microarchitecture.md` §4: one register stage, so 2).
+
+But four things in it are worth more than the patch itself.
+
+**It independently confirms three structural facts** read here from the RTL, by a different author
+from a different direction:
+
+| `cva6.md` | corresponds to |
+| --- | --- |
+| `(exclusion_set "cva6_load" "cva6_store")`, "Cannot use load and store units simultaneously" | the single LSU, `docs/microarchitecture.md` §3 |
+| `(absence_set "cva6_store" "cva6_branch")`, "When a branch is used, then the store unit is locked" | `fus_busy[1].store` being set when slot 0 is `CTRL_FLOW`, §3 |
+| `(exclusion_set "cva6_fpu" "cva6_alu2")`, "Using the FPU prevents from using alu2" | ALU1 sharing the FPU's writeback port, §2 |
+
+**And it is empirical evidence for §4.** The ALU-ALU bypass is in the patch, commented out, with
+the reason:
+
+```
+;; ALU-ALU forwarding is possible between integer instructions
+;;(define_bypass 0 "cva6_int" "cva6_int")
+;; Actually disabled as it decreases performance for now
+```
+
+That is exactly the failure §4 predicts for the naive representation: a bare `define_bypass 0`
+between ALU types captures the latency and discards all three of the real conditions — direction,
+adjacency, and the `cpop` exclusion — so the scheduler comes to believe every dependent ALU chain
+is free and stops separating anything. Someone tried it and measured it losing. **§4's question is
+therefore not academic, and option (1), a plain `define_bypass`, is already known to be wrong.**
+
+**It also argues the naming decision.** `cva6.md` declares `cva6_issue1` and `cva6_alu2`
+unconditionally, with `;; if superscalar` comments beside them — one automaton attempting to serve
+both configurations, which means a scalar CVA6 gets a two-wide model. That is the failure mode
+`openhw-cv64a6s` exists to avoid.
+
 ## 2. The three edits
 
 | File | Edit |

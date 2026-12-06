@@ -57,8 +57,8 @@
 
           # What building GCC from source needs. The patched compiler is NOT built by overriding
           # nixpkgs' gcc: trunk regularly fails the channel's patch set, and a harness that breaks
-          # whenever trunk moves is worse than no harness. scripts/build-gcc.sh runs the ordinary
-          # configure/make that GCC developers run, inside this shell.
+          # whenever trunk moves is worse than no harness. scripts/build-toolchain.sh runs the same
+          # configure/make sequence CVA6's own util/toolchain-builder does, inside this shell.
           gccBuildInputs = with pkgs; [
             gmp mpfr libmpc isl zlib zstd
             flex bison texinfo m4 gnumake
@@ -83,13 +83,23 @@
 
           gccShell = pkgs.mkShell {
             packages = gccBuildInputs ++ [ pkgs.python3 ];
+            # Nix's compiler wrapper injects -Werror=format-security by default, and GCC's own
+            # libcpp does not build under it: `libcpp/expr.cc: error: format not a string literal
+            # and no format arguments`. CVA6's util/toolchain-builder never meets this because a
+            # distro GCC injects nothing. GCC's --disable-werror does not help -- the flag arrives
+            # through NIX_CFLAGS_COMPILE, not from GCC's own -Werror. fortify is disabled with it
+            # because it needs an optimisation level the stage-1 build does not always use.
+            hardeningDisable = [ "format" "fortify" ];
             shellHook = ''
-              echo "GCC build shell. Upstream base is recorded in docs/pins.md."
-              echo "  scripts/build-gcc.sh --help"
+              echo "GCC build shell (the host has no gmp.h; this shell supplies it)."
+              echo "Upstream base is recorded in docs/pins.md."
+              echo "  scripts/build-toolchain.sh --help"
             '';
           };
 
           default = pkgs.mkShell {
+            # Same reason as gccShell: this shell can build GCC too.
+            hardeningDisable = [ "format" "fortify" ];
             packages = baselineToolchain
               ++ gccBuildInputs
               ++ spikeBuildInputs

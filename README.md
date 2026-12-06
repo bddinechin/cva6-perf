@@ -20,7 +20,7 @@ the RTL is pinned through Bender, and the compiler lives in a fork pinned throug
 | `docs/methodology.md` | How a code generator change gets measured: the upstream A/B mechanism, the three rungs, which simulator and what the second one is for, and what invalidates a number |
 | `docs/pins.md` | What is pinned where and why, and how a pin moves |
 | `docs/structure.md` | How and why this repository is laid out as it is: the three pinning layers, why GCC counts as a tool, why the record precedes the code, and what would change the shape |
-| `scripts/build-gcc.sh` | Builds a `riscv64-none-elf` GCC from a source tree, with `--with-arch`/`--with-abi` taken from the pinned target so the compiler's default profile cannot drift from the ISS's. The two arms of an A/B are the same invocation with a different `--src` |
+| `scripts/build-toolchain.sh` | Builds a bare-metal toolchain in the same environment CVA6 uses — triple `riscv-none-elf`, binutils 2.41, newlib 4.4.0, and CVA6's own GCC configure options verbatim — from a GCC tree of your choosing. The two arms of an A/B are this invocation with a different `--src`/`--prefix` |
 | `scripts/isa-profile.py` | Resolves the target's `march`/`mabi` and the ISS command from the pinned checkout, so the compiler and the simulator cannot drift apart. `--compare-rtl` reproduces the finding in `docs/isa-profile.md` §3 from the files |
 | `ci/check-pins.py` | Gate: the pins agree across `Bender.yml`, `flake.nix`, `flake.lock` and `docs/pins.md` |
 | `ci/check-docs.py` | Gate: the documents' paths exist and every `§N` reference resolves |
