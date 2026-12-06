@@ -206,8 +206,24 @@ them — c6x was the other user and is gone:
    under `DO_SPECULATION`. Under `DO_PREDICATION`, `dep_spec_p` counts a `REG_DEP_CONTROL`
    dependence as speculative and `update_dep` can turn one into a `REG_DEP_ANTI` — so the cache is
    reached with a NULL base, and `sched2` segfaults.
-2. `add_dependence` calls `REGNO` on a condition that need not be a register. **Any target without
-   condition codes hits this**, RISC-V included.
+2. `add_dependence` calls `REGNO` on a condition that need not be a register.
+
+**Correction, 2026-12-06.** This document previously said the second one hits "any target without
+condition codes, RISC-V included". That is wrong, and `sched-deps.cc` on trunk settles it: the
+first three lines of `add_dependence` are
+
+```c
+  if (dep_type == REG_DEP_CONTROL
+      && !(current_sched_info->flags & DO_PREDICATION))
+    dep_type = REG_DEP_ANTI;
+```
+
+so without `DO_PREDICATION` the dependence is demoted *before* the `REG_DEP_CONTROL` block that
+contains the faulting `REGNO`. Both faults are therefore reachable only with predication enabled.
+"Any target without condition codes" describes who hits it **among targets that enable
+predication** — a non-register condition is what such a target has instead of a condition-code
+register — not a wider set. CVA6 does not enable it, so neither fault reaches us, and
+`docs/gcc-deliverable.md` §5a is right to put both out of this series.
 
 Both are generic bug fixes, so they are **postable now and are not stage 1 material** — they do
 not wait on the LMS promotion or on April 2027. This is the one piece of the whole plan with no
@@ -345,11 +361,25 @@ carry.
   `ivdep` or a `safelen`.** Since §2 places LMS after reload, it inherits that blackout: every
   loop looks as if the user asserted nothing.
 
-  A carrier that stashes the field as the structure is freed and restores it on rebuild is the
-  fix, and it is **infrastructure this project needs rather than a generic nicety** — a modulo
-  scheduler that cannot see an independence assertion refuses loops the user explicitly said were
-  safe. `docs/gcc-deliverable.md` §5a therefore admits it, as the one generic change the CVA6
-  series plausibly carries.
+  **Applied 2026-12-06**, as `bddinechin/gcc` `cva6-gcc` commit `bf5c060d5`: `loop-init.cc` stashes
+  the value as the structure is freed and restores it as the structure is rebuilt, rather than
+  stopping that pass destroying the property, which would change what every later pass may assume.
+  Keyed by `INSN_UID` and not block index (indices are reused), recording every insn of the header
+  and not the first (reload prepends insns), and scoped to one function (UIDs are per-function, and
+  restoring another function's entry would assert an independence the user never claimed).
+
+  **It could not be taken alone.** `loop-unroll.cc` leaves `safelen` undivided across an unroll,
+  which is latent *only because* the field is destroyed before any consumer reads it — so carrying
+  it past that point makes the overstatement live, and an overstated `safelen` is unsound in the
+  direction that matters. So the commit also adds `adjust_loop_safelen` to `cfgloop.h` and calls it
+  for each of the three unroll decisions. The tree-side companions are deliberately not taken:
+  upstream clearing the field on vectorize means a vectorized loop arrives at loop2 with nothing to
+  carry, which merely loses the annotation.
+
+  Verified as far as it can be with no consumer: `-O3` output for an ivdep loop and its unannotated
+  twin is byte-identical before and after — which is the required result, since nothing reads the
+  field yet — and `-O2`/`-O3`/`-funroll-loops`/`-fmodulo-sched`/`-Os` compile without ICE. Functional
+  verification waits on LMS being the consumer.
 
   Note the direction of the bound while we are here: `cfgloop.h` states `safelen` as a half-open
   range, so separations up to `safelen - 1` are safe, and an S-stage kernel's largest overlapping
