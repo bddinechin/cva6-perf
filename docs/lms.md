@@ -285,6 +285,22 @@ bug fixes above are the exception and are postable now. `docs/pins.md` records w
   reorder a producer/consumer pair and lose it. Whether sched2 must skip LMS-produced kernels, or
   whether the DFA can be written so it has no reason to reorder them, is undecided and is the
   first real design question.
+- **The generic core will inherit the exit-handling assumptions, and one of them is already known
+  wrong.** Recorded 2026-12-06 from the `lvx-gcc` rebase, because §5 puts exit handling on the
+  *generic* side of the boundary, so this is a bug this project would consume rather than someone
+  else's. Rebasing onto a newer middle end surfaced a latent fault: the port's
+  `lvx_lms_jump_taken_stays_p` returns true when a block has no non-fallthru successor — which is
+  exactly the *unconditional* jump case — so it steered jumps with no condition into an inverting
+  arm. `invert_jump_1` asserts on `invert_exp_1`'s result, and `invert_exp_1` returns false for
+  anything whose `SET_SRC` is not an `IF_THEN_ELSE`, so an unconditional jump there is an
+  assertion failure rather than the refusal the calling code was written to handle. The fix is an
+  `any_condjump_p` guard ahead of each call, turning the ICE into an ordinary declined loop.
+
+  The lesson for the promotion, not the fix: **a generic core must guard on the predicate it
+  actually needs (`any_condjump_p`) rather than infer it from CFG shape**, and the hook surface
+  should state what the core may assume about a loop's exits instead of leaving it implicit. The
+  fault was unreachable on the old base and latent for weeks, which is the form this class of bug
+  takes.
 - **How much compensation code a superblock kernel actually costs on this target**, per side exit,
   and at what exit count it stops paying. The mechanism exists in `lvx-gcc`; the cost on a
   two-wide machine with one LSU is a different number and is unmeasured.
