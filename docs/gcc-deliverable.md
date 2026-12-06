@@ -256,6 +256,28 @@ Applied to what is already decided:
 | **Out** — the two generic `sched-deps.cc` fixes (`spec_dependency_cache` NULL base, `add_dependence` calling `REGNO` on a non-register condition) | real bugs, and the second one does reach any target without condition codes. But they are on the `DO_PREDICATION` path, which CVA6 does not take. **These go to GCC directly, as their own bug-fix patches** — `docs/lms.md` notes they need no release-cycle window |
 | **Out** — changing `RISCV_TUNE_STRING_DEFAULT` to this core | a vendor-toolchain decision, not a core description. A CVA6 SDK may want it; the contribution must not |
 
+### The contribution should also fix how the patch is applied
+
+Not a code change, but in scope and worth proposing alongside: today §1a's patch is applied by a
+line in a README — `cd src/gcc && git apply ../../gcc-cva6-tune.patch` — against a GCC the
+`gcc-master-baremetal` config tracks by *branch* (`GCC_COMMIT=master`). A patch applied by hand to
+a moving target is a patch that silently stops applying, which is most of why the existing one is
+stale.
+
+Three small things would fix it, and all three are CVA6 infrastructure for the CVA6 tune:
+
+1. a config pinning a GCC **commit** the patch is known to apply to, the way
+   `gcc-14.1.0-baremetal.sh` pins `releases/gcc-14.1.0` rather than a branch;
+2. `get-toolchain.sh` or `build-toolchain.sh` applying it, so it is not something a reader has to
+   notice; and
+3. a check that it applied — a patch that failed to apply currently produces a working toolchain
+   with none of the tuning in it, which is the worst outcome available because every measurement
+   taken with it looks valid.
+
+(3) is the one that matters for this repository specifically: `docs/methodology.md` §1's A/B is
+meaningless if the "tuned" arm silently has no tuning. Verifying it is why
+`scripts/isa-profile.py` prints the `-mtune` it expects.
+
 The test has teeth in one direction worth stating: **it is not "everything we have that works".** A
 patch set containing a second target, a reworked SMS and a complex-number rewrite is not a CVA6
 contribution with extras, it is four contributions a reviewer has to separate — and the reviewer
