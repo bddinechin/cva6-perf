@@ -163,8 +163,11 @@ Recorded because each of these has to be its own commit, never folded into a cod
 
 ## 6. Open items
 
-- **Nothing has been run.** No `bender checkout`, no Verilator build, no Spike build, no
-  benchmark. Every command here is read from the recipes.
+- **The compiler exists; nothing has been measured.** A `riscv-none-elf` GCC 17.0.0 is built and
+  installed (README, "State"), so §1's `TOOLS_PATH` is now a real path. Still not run:
+  `bender checkout`, the Verilator build, the Spike build, any benchmark, and §1's
+  baseline-against-baseline zero check — which remains the first thing to do. Every simulation
+  command here is still read from the recipes rather than from a transcript.
 - Whether `perf-model/model.py` works unmodified for a 64-bit superscalar target, or whether its
   README's instructions for emitting cycle numbers into the trace need the target's own patch.
 - Whether Embench-IoT builds against this target's `link.ld` and bare-metal environment without

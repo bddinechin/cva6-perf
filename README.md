@@ -52,10 +52,18 @@ no separate CVA6S core, which is the first thing most accounts of this core get 
 
 ## State
 
-**Nothing has been run.** No `bender checkout`, no simulator build, no benchmark, no baseline.
-Every command in these documents is read from the pinned recipe sources rather than from a
-transcript, and every document's last section says what in it is unverified. The flake evaluates
-and the two gates pass; that is the extent of what is proven.
+**The toolchain is built; nothing has been measured.**
+
+Built and verified, 2026-12-06 — `riscv-none-elf` GCC 17.0.0 from `cva6-gcc` at `cfbb80afc`, with
+binutils 2.46 and newlib 4.4.0, eight multilibs with `libgcc.a` and `libc.a` for each. It selects
+`rv64imafdc/lp64d` for the target's own `march`/`mabi`, links a static bare-metal ELF, and stamps
+`Tag_RISCV_arch` with every extension `isa.yml` asks for. `-mtune=openhw-cv64a6s` returns
+*unknown cpu*, which is the gap this repository exists to close, now confirmed by running the
+compiler rather than by reading `riscv-cores.def`.
+
+**Still not run:** `bender checkout`, any simulator build, any benchmark, any baseline. Every
+simulation command in these documents is read from the pinned recipe sources rather than from a
+transcript, and every document's last section says what in it is unverified.
 
 The compiler branch is `bddinechin/gcc` at `cva6-gcc`, cut from trunk at
 `cfbb80afc7be` (`BASE-VER` 17.0.0) and currently identical to it. `flake.nix` does not name it
