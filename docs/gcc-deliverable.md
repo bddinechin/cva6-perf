@@ -112,6 +112,43 @@ Two reasons, and the second is the substantive one:
 is CVA6S, the GCC tune that targets it is `openhw-cv64a6s`, and `GLOSSARY.md` keeps them distinct.
 This repository is still called `gcc-cva6s`, which names the hardware it targets.
 
+## 2b. Written, 2026-12-06
+
+`bddinechin/gcc` `cva6-gcc` commit `72c4539be` — `openhw-cv64a6s.md` (279 lines) plus the four
+wiring edits of §2. What it does and does not claim:
+
+**The co-issue restrictions are the deliverable.** Three rules are not expressible as a shared
+unit and they are what distinguishes this from §1a's patch:
+
+```
+(absence_set "cv64a6s_alu0, cv64a6s_alu1" "cv64a6s_branch")
+(absence_set "cv64a6s_st" "cv64a6s_branch")
+(exclusion_set "cv64a6s_fpu" "cv64a6s_alu1")
+```
+
+A branch blocks an ALU operation *and* a store in the other slot, but not a load, a multiply or an
+FP operation — so the first set names the ALUs and a store marker rather than everything.
+`cv64a6s_st` is not a pipeline resource; it exists so that rule can name stores without naming
+loads. The exclusion encodes ALU1 having no writeback port of its own. A CSR access reserves both
+issue ports. (`absence_set` wants a **comma**-separated unit list; a space-separated one fails with
+`unit 'a b' in absence set is not declared`, which reads like a declaration problem.)
+
+**Latencies are marked structural or `PROVISIONAL`**, in the `.md` and in `tune_info` alike, since
+the two are descriptions of one machine. §3's open rows are the provisional ones, and they are
+conspicuous in the source rather than quietly plausible.
+
+**The ALU bypass is deliberately absent**, for the reason §1a and §4 give jointly: it is an
+ordering property, a type-keyed `define_bypass` discards all three of its conditions, and someone
+has already measured that losing. `cpop` keeps its own reservation anyway so the bypass cannot
+later be modelled as applying to it.
+
+**Verified:** `pipeline-checker` passes; the `sched2` dump confirms the reservations are consulted
+(`cv64a6s_issue`, `_alu`, `_lsu`, `_st`, `_branch` all appear); a loop with several memory
+operations schedules differently from `-mtune=generic` at the *same instruction count*, so the
+model changes ordering rather than selection; ten optimisation-level and tune combinations compile
+and link without ICE. **Not verified:** that any of it is *faster*. No cycle has been measured, and
+`docs/methodology.md` §1's baseline-against-baseline check has still not been run.
+
 ## 3. `openhw_cv64a6s_tune_info`, field by field
 
 The fields are `struct riscv_tune_param` at `riscv.cc:280`. Each value below is traceable to a
