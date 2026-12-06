@@ -129,6 +129,18 @@ Recorded so it can be argued with rather than assumed:
   only puts the likely path in the kernel and leaves the unlikely one off-trace. So Zicond being
   worthless (`docs/isa-profile.md` §3) costs nothing here — if-conversion was never the
   mechanism.
+- **Tail duplication is the only route to a superblock on current trunk, not one of two.**
+  Verified 2026-12-06: `ftree-loop-if-convert` and `ftree-loop-if-convert-stores` are now
+  `Common Ignore` in `common.opt:2044-2051` — *"Does nothing. Preserved for backward
+  compatibility."* — with zero mentions left in `doc/invoke.texi`, and
+  `pass_if_conversion::gate` is `return flag_tree_loop_vectorize || fun->has_force_vectorize_loops`
+  with `execute` filtering further on `!loop->dont_vectorize`. **Tree if-conversion now exists
+  only in service of the loop vectorizer.** It still opens at plain `-O2`, where the vectorizer is
+  on, but `-O2 -fno-tree-vectorize` gets none at all, and there is no longer any way to ask for it
+  on its own. This costs this project nothing — §4 never wanted if-conversion, and Zicond is
+  declared worthless in `docs/isa-profile.md` §3 — but it closes an alternative a reader might
+  otherwise assume is available, and it means control flow reaches RTL intact, which is what tail
+  duplication needs anyway.
 - **Side-exit compensation is the real cost**, and it is what scales with the number of exits. An
   exit taken from the middle of a pipelined kernel leaves in-flight future iterations that must be
   completed or undone in the off-trace block. This, not the scheduling, is where superblock modulo
