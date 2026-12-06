@@ -48,8 +48,16 @@ real attraction and it was the wrong call anyway, for two reasons.
 
 **The scheduling model comes first and has no LVX content in it.** `cva6s.md`, a `tune_info` and
 one `RISCV_TUNE` line are additive against upstream (`docs/gcc-deliverable.md` §2). A branch
-carrying `gcc/config/lvx` — 47 files — and sitting 953 commits behind trunk costs that work
-everything and buys it nothing.
+carrying `gcc/config/lvx` — 47 files — and sitting far behind trunk costs that work everything
+and buys it nothing.
+
+**Correction, 2026-12-06:** an earlier version of this paragraph said 953 commits behind, taken
+from GitHub's `compare/master...lvx-gcc`. That figure is wrong. The merge base is `8351875a5e2`,
+not the fork's old `master`, because `lvx-gcc` was branched from a different point — the real gap
+was about 5300 commits. The number did not change the decision, but it was measured against the
+wrong base and is recorded here because the compare endpoint will mislead the same way next time.
+What mattered instead: only 34 of the branch's 599 commits touch any non-LVX file, which is why
+the rebase onto `cfbb80afc7be` replayed with zero conflicts.
 
 **The LMS refactor's deliverable is a patch series against trunk, not a branch state.** The plan
 is to refactor LMS in `lvx-gcc` and promote its core to a target-independent pass. A branch does

@@ -83,6 +83,15 @@ candidate answers, none chosen yet:
 is the main design question in `cva6s.md` and should be settled with the pipeline checker and a
 hand-written micro-benchmark before anything else in §3 is filled in.
 
+**It is also the same question the modulo scheduler asks.** `docs/lms.md` §6 records the
+constraint from the LVX engine: a modulo scheduler derives RecMII from its arc set up front, so a
+latency that only improves when the pair lands adjacently cannot live in the arcs — it must either
+be modelled pessimistically and collected as a bonus at emission, or modelled optimistically with
+adjacency as a *constraint* an ordering stage guarantees. Option (3) here, separate reservation
+classes per slot, is the one that composes with the optimistic choice there, because it makes the
+slot distinction visible to the automaton rather than to a guard. Settling §4 one way and
+`docs/lms.md` §6 the other way is the mistake to avoid.
+
 ## 5. The gate that is free
 
 `gcc/config/riscv/pipeline-checker` is a stdlib-only Python script, new in GCC 2025–2026. It

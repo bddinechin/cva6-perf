@@ -174,15 +174,36 @@ slots, one LSU.
 
 Read off the existing suite's names, so this is a hypothesis with evidence rather than a guess:
 
-| `lvx-gcc` test | Likely side of the boundary |
+Corrected 2026-12-06 against the implementation rather than inferred from filenames, which got
+one of three wrong:
+
+| `lvx-gcc` test | Side of the boundary |
 | --- | --- |
-| `sched-predication-spec-cache.c` | **LVX.** Predication and speculation; RISC-V has neither. The clearest thing that must become a hook |
-| `lms-exit-liveout.c`, `lms-exit-liveout-sink.c` | **generic.** Side-exit live-out handling is shaped by the CFG, not the ISA |
-| `lms-index-iv.c`, `lms-tie-wraps.c`, `lms-wide-halves.c` | **generic**, on their names — induction variables, register tying across the wrap, multi-register values |
+| `lms-exit-liveout.c`, `lms-exit-liveout-sink.c` | **generic** — exit live-out sets and the drain copies |
+| `lms-index-iv.c` | **generic** — an anti-dependence between instances one iteration apart |
+| `lms-tie-wraps.c` | **generic** — a tied operand whose union wraps the back edge, which LVX refuses |
+| `lms-wide-halves.c` | **generic mechanism, LVX-specific test.** A multi-register value whose halves are defined separately must not be held as one range, or the store's read orders before the next iteration's load. The test needs 256-bit vectors; CVA6S wants a **register-pair analogue** covering the same mechanism |
+| `sched-predication-spec-cache.c` | **neither — it is not LMS at all.** See below |
+
+`sched-predication-spec-cache.c` was read here as the clearest LVX-side hook. That was wrong. It
+pins two independent **bug fixes in generic `gcc/sched-deps.cc`**, and it sits under
+`gcc.target/lvx` only because LVX is the last target setting the flag combination that reaches
+them — c6x was the other user and is gone:
+
+1. `change_spec_dep_to_hard` clears a bit in `spec_dependency_cache`, which is allocated only
+   under `DO_SPECULATION`. Under `DO_PREDICATION`, `dep_spec_p` counts a `REG_DEP_CONTROL`
+   dependence as speculative and `update_dep` can turn one into a `REG_DEP_ANTI` — so the cache is
+   reached with a NULL base, and `sched2` segfaults.
+2. `add_dependence` calls `REGNO` on a condition that need not be a register. **Any target without
+   condition codes hits this**, RISC-V included.
+
+Both are generic bug fixes, so they are **postable now and are not stage 1 material** — they do
+not wait on the LMS promotion or on April 2027. This is the one piece of the whole plan with no
+scheduling constraint on it.
 
 Two more hooks are implied by §3 rather than by a test: **how a register is acquired for modulo
-variable expansion** (LVX may have rotating registers; RISC-V has `regrename.cc`'s du-chains over
-hard registers and nothing else), and the intra-cycle slot ordering in §6.
+variable expansion** (RISC-V has `regrename.cc`'s du-chains over hard registers and nothing else),
+and the intra-cycle ordering in §6.
 
 ### The upstream framing to settle before the refactor, not during
 
@@ -205,10 +226,37 @@ that means for the two series.
 - **How much compensation code a superblock kernel actually costs on this target**, per side exit,
   and at what exit count it stops paying. The mechanism exists in `lvx-gcc`; the cost on a
   two-wide machine with one LSU is a different number and is unmeasured.
-- **The intra-cycle slot ordering hook.** The ALU0→ALU1 bypass in §3 is an *ordering* property,
-  so the kernel's slot assignment is part of the result and not a consequence of it. A generic
-  modulo scheduler emits a cycle assignment; this target needs more than that. It is the same
-  property `docs/gcc-deliverable.md` §4 identifies as inexpressible in `define_bypass`, which is
-  the concrete sense in which step 1 of §5 produces a requirement for step 3.
+- **The ordering hook exists already, one level below where this document looked for it.** The
+  LVX engine's `schedule_at_ii` returns an `auto_vec<int> sigma` — one date per operation, no slot
+  and no intra-cycle order. But `lvx_lms_slot_order` is a separate computed stage that produces a
+  total order within each run of operations sharing a date, as a topological sort, **and it can
+  fail** — "a cycle's reads and writes cannot be linearised" — rejecting that interval and sending
+  the II ladder to the next one. So order is already part of the result rather than a consequence
+  of it; it is just computed after `sigma`. That function is the natural hook, with the present
+  sort as the default.
+
+  Note why it exists there: **correctness, not performance.** A VLIW bundle reads all its sources
+  before writing its results, while emitted RTL is a sequential stream, so a reader must be
+  emitted before a same-cycle writer or it reads the new value. And LVX never chooses a slot
+  either — a main syllable encodes its steering, and the slot is just its position among the
+  bundle's syllables of that steering. So **a hook returning an order rather than a slot fits both
+  cores**, and CVA6S derives its slots from the order the same way LVX does.
+
+- **The RecMII hazard, which constrains how the bypass may be modelled.** This is the sharpest
+  open question and it is not optional. The generic core builds its arc set and derives RecMII up
+  front, and the II ladder starts at `max(RecMII, ResMII)`. A latency that only improves when the
+  schedule happens to place the pair adjacently **cannot go in the arc set**, because it
+  invalidates the bound the search started from — the same hazard as reinstating an optimistically
+  dropped dependence, which LVX measured and rejected for this reason. Two sound options:
+
+  1. model the bypass **pessimistically** in the arcs, and treat a fired one as a bonus realised at
+     emission; or
+  2. model it **optimistically**, and make the adjacency a **constraint the order hook must
+     guarantee**, failing like the linearisation check when it cannot.
+
+  What it must not be is a latency that changes after RecMII is computed. This bears directly on
+  `docs/gcc-deliverable.md` §4: the DFA-level choice and the LMS-level choice are the same
+  question asked twice, and option 3 there — separate reservation classes per slot — is the one
+  that composes with option 2 here.
 - No measurement of how many loops in the benchmark set are even candidates. Worth doing before
   the pass, not after.
