@@ -51,8 +51,8 @@ Every command in these documents is read from the pinned recipe sources rather t
 transcript, and every document's last section says what in it is unverified. The flake evaluates
 and the two gates pass; that is the extent of what is proven.
 
-The fork `bddinechin/gcc`, branch `cva6s`, does not exist yet either, so `flake.nix`'s
-`gccCva6s` rev is a placeholder.
+The branch `cva6-gcc` of the fork `bddinechin/gcc` does not exist yet, and its base is
+undecided — `docs/pins.md` records the two candidates and what each costs.
 
 ## Order of work
 

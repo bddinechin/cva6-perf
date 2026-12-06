@@ -12,7 +12,7 @@ conspicuous absences, and each is a decision. This document is the reasons.
 | | Holds | Does not hold |
 | --- | --- | --- |
 | This repository, `bddinechin/gcc-cva6s` | the record, the pins, the harness, the gates | RTL, GCC source, benchmark logs |
-| `bddinechin/gcc`, branch `cva6s` | the GCC changes, on a recorded upstream base | anything CVA6-specific that is not compiler source |
+| `bddinechin/gcc`, branch `cva6-gcc` | the GCC changes, on a recorded upstream base | anything CVA6-specific that is not compiler source |
 | `openhwfoundation/cva6`, pinned commit | the RTL, the ISA profile, the simulation flow, the cycle model | — |
 
 Three repositories, each answering one question: *what did we decide and why*, *what did we
@@ -27,7 +27,7 @@ source.** Everything else follows from that sentence.
 | --- | --- | --- |
 | Nix flake | Verilator, `bender`, the baseline GCC, the fork's GCC, Python, Spike's build dependencies | `flake.nix` + `flake.lock` |
 | Bender | CVA6, at an explicit commit | `Bender.yml` |
-| Fork | the GCC changes | `bddinechin/gcc`, branch `cva6s` |
+| Fork | the GCC changes | `bddinechin/gcc`, branch `cva6-gcc` |
 
 The layers do not overlap, and that is the property to protect. The one place this is
 counter-intuitive is **GCC itself: the thing being developed is a compiler, and a compiler is a

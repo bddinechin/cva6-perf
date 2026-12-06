@@ -8,7 +8,7 @@ Three layers, nothing pinning the same thing twice:
 | --- | --- | --- | --- |
 | Nix flake | Verilator, `bender`, the baseline GCC, Python, Spike's build dependencies | `flake.nix` + `flake.lock` | an input is bumped deliberately and the gates still pass |
 | Bender | CVA6, at an explicit commit | `Bender.yml` | the pin is raised on purpose, with the reason in the commit message |
-| Fork | the GCC changes | `bddinechin/gcc`, branch `cva6s` | a rebase onto a new upstream base, as its own piece of work |
+| Fork | the GCC changes | `bddinechin/gcc`, branch `cva6-gcc` | a rebase onto a new upstream base, as its own piece of work |
 
 **GCC is a tool, so Nix pins it — not Bender.** That is the one place this repository's shape is
 not obvious: the thing being developed is a compiler, and the layering rule still puts it with
@@ -24,7 +24,7 @@ fork, and they differ only in source.
 | Verilator | **5.050**, via nixpkgs `ca62b9d68eb8` | CVA6 pins exactly this in `verif/regress/install-verilator.sh`. 5.050 lived in nixpkgs between `ca62b9d68eb8` (2026-07-15) and `bf22633f5b22` (2026-09-06); nixos-unstable is now at 5.054 and nixos-25.11 at 5.040, so neither channel reproduces it. Pinned apart from everything else, and bumped only when CVA6 bumps its own |
 | nixpkgs | `nixos-unstable` | the only channel with a recent enough `pkgsCross.riscv64-embedded` GCC (16.2.0) to be a credible baseline, and it carries `bender` 0.32.1 |
 | Baseline GCC | nixpkgs `pkgsCross.riscv64-embedded.buildPackages.gcc`, 16.2.0 | the A/B reference. CVA6's own CI uses a `gcc-15` reference toolchain for the same purpose (`flows/config/compiler.yml`); 16.2.0 is a release branch and closer to what the patch will be reviewed against |
-| GCC upstream base | `gcc-mirror/gcc` @ `8ec9415a039347fa72f4ebbd35cc565965fffbd9`, `BASE-VER` 17.0.0 (2026-12-06) | the base recorded for the `cva6s` branch of the fork. Trunk, because that is where a new `-mtune` lands |
+| GCC upstream base | **undecided**; `gcc-mirror/gcc` @ `8ec9415a039347fa72f4ebbd35cc565965fffbd9`, `BASE-VER` 17.0.0 (2026-12-06) is trunk at the time of writing, and the fork's own `master`/`trunk` sit at `e64a38ccd203` (2026-08-02) | the base for the `cva6-gcc` branch. See § below: the fork also carries `lvx-gcc`, which already has the LMS work to simplify from |
 | Spike | CVA6's vendored tree, `verif/core-v-verif/vendor/riscv/riscv-isa-sim` | `verif/regress/install-spike.sh` builds this one and it already captures the intended Spike configuration. The flake provides the build dependencies, not a Spike |
 
 ## Two things deliberately not pinned here
@@ -54,8 +54,15 @@ fork, and they differ only in source.
 ## Open items
 
 - `Bender.lock` does not exist yet; nothing has been resolved.
-- The fork `bddinechin/gcc` does not exist yet, so the flake's `gccCva6s` source is a
-  placeholder rev and the gate tolerates it being absent.
+- **The base of `cva6-gcc` is undecided**, and it is not a cosmetic choice:
+
+  | Base | For | Against |
+  | --- | --- | --- |
+  | the fork's `master`/`trunk`, `e64a38ccd203` | close to submittable; nothing foreign in the tree | four months behind upstream trunk, and carries no LMS to simplify from |
+  | `lvx-gcc`, `3bad0841c4a9` | **already has the LVX LMS**, which is the thing being simplified | 599 commits ahead and **953 behind** `master`, 109 files changed, and a whole `gcc/config/lvx` backend that cannot go upstream with a RISC-V `-mtune` |
+
+  The branch does not exist yet and `flake.nix` does not name the fork, so nothing depends on
+  the answer until it is given.
 - **Licensing is unsettled.** The harness and documents here are Apache-2.0. The GCC changes are
   GPL-3.0-or-later by necessity and live in the fork, which keeps the two apart — but whether
   this repository should carry the exported patch series for publication, and under which

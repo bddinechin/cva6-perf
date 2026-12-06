@@ -101,7 +101,7 @@ licensed — see `.github/workflows/checks.yml`.
 
 ## 6. Where the source lives
 
-**`bddinechin/gcc`, branch `cva6s`**, a fork of `gcc-mirror/gcc` with the upstream base recorded
+**`bddinechin/gcc`, branch `cva6-gcc`**, a fork of `gcc-mirror/gcc` with the upstream base recorded
 in `docs/pins.md`. Rebased onto a new base, never merged from it: a fork whose history is a
 sequence of merges cannot answer "what have we actually changed", which is the one question a
 fork exists to answer and the one a patch reviewer asks first.
@@ -120,7 +120,8 @@ GCC accepts DCO sign-off, so no copyright assignment is needed.
 
 - Nothing in §3 marked **open** has been measured.
 - The ALU-bypass representation (§4) is undecided and blocks the rest.
-- The fork does not exist; `flake.nix`'s `gccCva6s` rev is a placeholder.
+- The branch `cva6-gcc` does not exist yet, and its base is undecided — `docs/pins.md` records
+  the two candidates. `flake.nix` does not yet name the fork at all.
 - Whether to submit as one `-mtune=cva6s` patch or split the DFA from the tune parameters. Upstream
   convention is one series; the DFA is reviewable on its own and the tune values are not, since
   they rest on measurements made with it.
