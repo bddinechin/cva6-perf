@@ -39,7 +39,7 @@ fusion-*shaped* only from the compiler's side, which is a claim about modelling 
 hardware.
 
 **Pipeline model** — a GCC `.md` file of `define_insn_reservation` and `define_bypass` driving the
-DFA scheduler. Here, `cva6s.md`. *Avoid* "machine description" alone, which names the whole of
+DFA scheduler. Here, `openhw-cv64a6s.md`. *Avoid* "machine description" alone, which names the whole of
 `riscv.md`.
 
 **`tune_info`** — the `struct riscv_tune_param` instance holding the scalar tuning numbers

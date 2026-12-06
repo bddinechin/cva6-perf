@@ -63,7 +63,7 @@ provides everything the placement needs:
 553:  NEXT_PASS (pass_reorder_blocks);
       <- LMS here
 554:  NEXT_PASS (pass_split_before_sched2);            <- the late split, already exists
-555:  NEXT_PASS (pass_sched2);                         <- the DFA, cva6s.md
+555:  NEXT_PASS (pass_sched2);                         <- the DFA, openhw-cv64a6s.md
 ```
 
 Three things fall out of this and are the reason for choosing it over any other post-RA slot:
@@ -79,7 +79,7 @@ Three things fall out of this and are the reason for choosing it over any other 
   — and `regrename.h` already exposes the analysis that answers it. This is the single biggest
   reason LMS is cheaper post-`regrename` than anywhere earlier.
 - **`pass_sched2` runs straight after**, with the CVA6S DFA. LMS produces the kernel; sched2
-  schedules what LMS did not pipeline, using the same `cva6s.md` reservations. One machine model,
+  schedules what LMS did not pipeline, using the same `openhw-cv64a6s.md` reservations. One machine model,
   two consumers.
 
 ### What GCC already provides for superblocks
@@ -167,7 +167,7 @@ duplicating it.
 The plan is therefore to **refactor that implementation and promote its core to a
 target-independent pass**, with CVA6S as the second consumer. The order:
 
-1. `cva6s.md` and `cva6s_tune_info` first (`docs/gcc-deliverable.md`), on `cva6-gcc`. LMS consumes
+1. `openhw-cv64a6s.md` and `openhw_cv64a6s_tune_info` first (`docs/gcc-deliverable.md`), on `cva6-gcc`. LMS consumes
    the DFA; a modulo scheduler against a wrong machine model produces a confidently wrong II. This
    is also where the hook requirement in §6 gets discovered rather than guessed.
 2. The measurement loop standing up (`docs/methodology.md`), with a baseline recorded. An II

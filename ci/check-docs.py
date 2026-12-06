@@ -83,7 +83,7 @@ def main():
         corpus = " ".join(all_text.values()) + (ROOT / "README.md").read_text()
         for term in re.findall(r"^\*\*(.+?)\*\*", gloss.read_text(), re.M):
             # Strip the markup a term may carry: **`tune_info`** is used in prose as
-            # `cva6s_tune_info`, so searching for the backticks finds nothing.
+            # `openhw_cv64a6s_tune_info`, so searching for the backticks finds nothing.
             needle = term.replace("`", "").strip()
             if needle.lower() not in corpus.lower():
                 fail(f"GLOSSARY.md defines {term!r}, which no document uses")

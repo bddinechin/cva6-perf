@@ -23,10 +23,10 @@ kind of contribution to land.
 
 | File | Edit |
 | --- | --- |
-| `gcc/config/riscv/cva6s.md` | new. The DFA: `define_automaton`, `define_cpu_unit` for the two issue slots, ALU0/ALU1, the single LSU, the single multiplier and the FPU; a `define_insn_reservation` per `type` attribute; `define_bypass` for the ALU0→ALU1 path |
-| `gcc/config/riscv/riscv.cc` | new `static const struct riscv_tune_param cva6s_tune_info`, and `cva6s` added to `enum riscv_microarchitecture_type` |
-| `gcc/config/riscv/riscv-cores.def` | `RISCV_TUNE ("cva6s", cva6s, cva6s_tune_info)`, and optionally a `RISCV_CORE` entry |
-| `gcc/config/riscv/riscv.md` | one line: `(include "cva6s.md")` |
+| `gcc/config/riscv/openhw-cv64a6s.md` | new. The DFA: `define_automaton`, `define_cpu_unit` for the two issue slots, ALU0/ALU1, the single LSU, the single multiplier and the FPU; a `define_insn_reservation` per `type` attribute; `define_bypass` for the ALU0→ALU1 path |
+| `gcc/config/riscv/riscv.cc` | new `static const struct riscv_tune_param openhw_cv64a6s_tune_info`, and `openhw_cv64a6s` added to `enum riscv_microarchitecture_type` |
+| `gcc/config/riscv/riscv-cores.def` | `RISCV_TUNE ("openhw-cv64a6s", openhw_cv64a6s, openhw_cv64a6s_tune_info)`, and optionally a `RISCV_CORE` entry |
+| `gcc/config/riscv/riscv.md` | one line: `(include "openhw-cv64a6s.md")` |
 
 A `RISCV_CORE` entry is worth considering because the identifying values are known from
 `config/target/profile_perf64_axi/spike.yaml`: `mvendorid` 1538 (`0x602`) and `marchid` `0x3`.
@@ -41,30 +41,31 @@ is the established shape for adding a tune to it. That example adds **no** `RISC
 it offers `-mtune=` and no `-mcpu=`; here we can do better, because the identity above is
 published.
 
-### Naming: undecided, with a recommendation
+### Naming: decided
 
-Upstream's `riscv-cores.def` tune strings are lowercase-with-hyphens (`sifive-7-series`,
-`thead-c906`, `xt-c908`, `spacemit-x60`, `mips-p8700`, `arc-v-rhx-100-series`); the pipeline-model
-enum uses underscores; the `.md` file uses hyphens. `kalray-kv5.md` / `kalray_kv5` / `"kv5-1"`
-follows that, and `cva6s.md` / `cva6s` as used throughout this document does not carry a vendor
-prefix the way every recent addition does.
+**`openhw-cv64a6s`** — file `openhw-cv64a6s.md`, pipeline-model enum `openhw_cv64a6s`, tune string
+`"openhw-cv64a6s"`. Decided 2026-12-06; this document and the rest of the repository use it
+throughout.
 
-The recommendation is **`openhw-cv64a6s`** — file `openhw-cv64a6s.md`, enum `openhw_cv64a6s`,
-tune string `"openhw-cv64a6s"` — for two reasons:
+Two reasons, and the second is the substantive one:
 
-1. the vendor prefix matches every tune added to this backend since `thead-c906`; and
-2. **the name must carry the configuration, not the family.** `cv64a6` names the 64-bit CVA6
-   family, of which `SuperscalarEn` is set by 16 of 33 targets and unset by 17
-   (`docs/microarchitecture.md` §1). A scalar `cv64a6` wants `issue_rate = 1` and one ALU, which is
-   a different *DFA* and not merely a different `tune_info` — so one tune named for the family
-   cannot serve both, and the superscalar configuration is the entire subject of this work. Hence
-   the trailing `s`.
+1. **The form matches the backend.** Upstream's `riscv-cores.def` tune strings are
+   lowercase-with-hyphens (`sifive-7-series`, `thead-c906`, `xt-c908`, `spacemit-x60`,
+   `mips-p8700`, `arc-v-rhx-100-series`); the pipeline-model enum uses underscores; the `.md` file
+   uses hyphens. `kalray-kv5.md` / `kalray_kv5` / `"kv5-1"` follows that. Every tune added to this
+   backend since `thead-c906` also carries a vendor prefix, which a bare `cva6s` did not.
+2. **The name carries the configuration, not the family.** `cv64a6` names the 64-bit CVA6 family,
+   of which `SuperscalarEn` is set by 16 of 33 targets and unset by 17
+   (`docs/microarchitecture.md` §1). A scalar `cv64a6` wants `issue_rate = 1` and one ALU — a
+   different *DFA*, not merely a different `tune_info` — so one tune named for the family cannot
+   serve both, and the superscalar configuration is the entire subject of this work. Hence the
+   trailing `s`.
 
-This is API from the first patch onward, so it wants deciding before any of it is written. **This
-document still says `cva6s` everywhere pending that decision**; renaming is a sweep, not a
-judgement, and `ci/check-docs.py` will catch anything missed.
+**`CVA6S` remains the name of the hardware**, and is not affected by this: the core configuration
+is CVA6S, the GCC tune that targets it is `openhw-cv64a6s`, and `GLOSSARY.md` keeps them distinct.
+This repository is still called `gcc-cva6s`, which names the hardware it targets.
 
-## 3. `cva6s_tune_info`, field by field
+## 3. `openhw_cv64a6s_tune_info`, field by field
 
 The fields are `struct riscv_tune_param` at `riscv.cc:280`. Each value below is traceable to a
 row of `docs/microarchitecture.md` §5; the ones marked **open** are not yet derivable from
@@ -122,7 +123,7 @@ candidate answers, none chosen yet:
 
 (3) is the most faithful and the most likely to deadlock the automaton if written carelessly; (4)
 is the cheapest and reuses machinery that already exists. This
-is the main design question in `cva6s.md` and should be settled with the pipeline checker and a
+is the main design question in `openhw-cv64a6s.md` and should be settled with the pipeline checker and a
 hand-written micro-benchmark before anything else in §3 is filled in.
 
 Option (4) deserves a caveat the others do not: `SCHED_GROUP_P` is a *hard* constraint, so the
@@ -163,7 +164,7 @@ parses a pipeline model and a base `.md`, computes the set of `type` attribute v
 consume:
 
 ```
-$ gcc/config/riscv/pipeline-checker gcc/config/riscv/cva6s.md
+$ gcc/config/riscv/pipeline-checker gcc/config/riscv/openhw-cv64a6s.md
 All available types are consumed by the pipemodel.
 ```
 
@@ -194,6 +195,6 @@ GCC accepts DCO sign-off, so no copyright assignment is needed.
 - The ALU-bypass representation (§4) is undecided and blocks the rest.
 - The branch `cva6-gcc` does not exist yet, and its base is undecided — `docs/pins.md` records
   the two candidates. `flake.nix` does not yet name the fork at all.
-- Whether to submit as one `-mtune=cva6s` patch or split the DFA from the tune parameters. Upstream
+- Whether to submit as one `-mtune=openhw-cv64a6s` patch or split the DFA from the tune parameters. Upstream
   convention is one series; the DFA is reviewable on its own and the tune values are not, since
   they rest on measurements made with it.

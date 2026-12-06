@@ -139,7 +139,7 @@ def cmd_show(tdir, march, mabi, spike_isas, args):
         print(f"      --param-file config/target/{tdir.name}/spike.yaml <elf>")
     print()
     print(f"  # GCC under test")
-    print(f"  riscv64-none-elf-gcc -march={march} -mabi={mabi} -mtune=cva6s ...")
+    print(f"  riscv64-none-elf-gcc -march={march} -mabi={mabi} -mtune=openhw-cv64a6s ...")
 
 
 def cmd_compare(tdir, march, rtl):

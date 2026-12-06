@@ -54,7 +54,7 @@ Standing answers to things that have been proposed and will be again:
 ## 3. Why the record exists before the code
 
 Every document here was written before the thing it describes. `docs/microarchitecture.md`
-precedes any `cva6s.md`; `docs/methodology.md` precedes any measurement; `docs/lms.md` precedes
+precedes any `openhw-cv64a6s.md`; `docs/methodology.md` precedes any measurement; `docs/lms.md` precedes
 any pass. This is deliberate, for three reasons that have each already paid off in the writing:
 
 1. **The first entry sets the pattern every later one copies.** A policy written after the fifth

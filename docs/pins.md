@@ -46,7 +46,7 @@ The fork already carries `lvx-gcc`, whose head commit is LMS work — so branchi
 inherit the implementation that this project's LMS is meant to be a simplification of. That is a
 real attraction and it was the wrong call anyway, for two reasons.
 
-**The scheduling model comes first and has no LVX content in it.** `cva6s.md`, a `tune_info` and
+**The scheduling model comes first and has no LVX content in it.** `openhw-cv64a6s.md`, a `tune_info` and
 one `RISCV_TUNE` line are additive against upstream (`docs/gcc-deliverable.md` §2). A branch
 carrying `gcc/config/lvx` — 47 files — and sitting far behind trunk costs that work everything
 and buys it nothing.
@@ -76,7 +76,7 @@ the branch topology should not encode it as a chain:
 
 **Timing.** GCC 17 trunk has been in general bugfixing since 2026-11-16, and new functionality is
 a stage 1 matter, so the next window is roughly April 2027 once GCC 17 ships. That is the runway
-for the measurement work in `docs/methodology.md`: the aim is a `-mtune=cva6s` series ready when
+for the measurement work in `docs/methodology.md`: the aim is a `-mtune=openhw-cv64a6s` series ready when
 stage 1 opens. The target-independent pass is a later stage 1 regardless, because it needs the
 second-consumer evidence first.
 

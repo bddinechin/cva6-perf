@@ -14,7 +14,7 @@ the RTL is pinned through Bender, and the compiler lives in a fork pinned throug
 | | |
 | --- | --- |
 | `docs/microarchitecture.md` | What CVA6S is, read out of the pinned RTL rather than the paper: the derived superscalar parameters, the two non-interchangeable ALUs, **the dual-issue pairing table**, latency, and what each fact becomes in GCC |
-| `docs/gcc-deliverable.md` | The change itself — `cva6s.md`, `cva6s_tune_info`, one `RISCV_TUNE` line — field by field, with the open fields marked as open; and why the ALU bypass is an ordering property that `define_bypass` cannot express |
+| `docs/gcc-deliverable.md` | The change itself — `openhw-cv64a6s.md`, `openhw_cv64a6s_tune_info`, one `RISCV_TUNE` line — field by field, with the open fields marked as open; and why the ALU bypass is an ordering property that `define_bypass` cannot express |
 | `docs/lms.md` | Late Modulo Scheduling: why GCC's `-fmodulo-sched` is neither late nor applicable here, where the pass goes, and how an existing LVX implementation gets its core promoted to a target-independent pass with CVA6S as the second consumer |
 | `docs/isa-profile.md` | The ISA profile and the ISS: how to run Spike constrained to the target's own extension profile, and the five things the RTL implements that `march` does not expose |
 | `docs/methodology.md` | How a code generator change gets measured: the upstream A/B mechanism, the three rungs, which simulator and what the second one is for, and what invalidates a number |
@@ -59,10 +59,10 @@ yet, so the two GCCs it is meant to provide are still one.
 
 1. The harness, with a baseline-against-baseline run that must come out at zero cycles difference
    (`docs/methodology.md` §1). Nothing is measurable until that holds.
-2. `cva6s.md`, checked with GCC's own `pipeline-checker` and then against the RTL with the
+2. `openhw-cv64a6s.md`, checked with GCC's own `pipeline-checker` and then against the RTL with the
    in-tree Python cycle model's `cycle_diff.py` — the one place two independent machine models
    cross-check each other.
-3. `cva6s_tune_info`, filling in `docs/gcc-deliverable.md` §3's open fields, each with the
+3. `openhw_cv64a6s_tune_info`, filling in `docs/gcc-deliverable.md` §3's open fields, each with the
    measurement that produced it.
 4. LMS — a refactor of the existing `lvx-gcc` implementation, not a new pass. `docs/lms.md` §5.
 

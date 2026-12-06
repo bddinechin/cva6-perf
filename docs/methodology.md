@@ -66,7 +66,7 @@ extensions on `tandem.py`'s broken list, and a skipped run reads as a pass.
 | File | What it does |
 | --- | --- |
 | `model.py` | the cycle model. Issue width is a parameter; its README reports **99.2% accuracy on CoreMark** and a 40% superscalar gain reproduced |
-| `cycle_diff.py` | compares the model's cycles against the RTL's. **This is the oracle for `cva6s.md`**: a systematic model-vs-RTL divergence on a loop is a wrong `define_insn_reservation`, and this is how you find which one |
+| `cycle_diff.py` | compares the model's cycles against the RTL's. **This is the oracle for `openhw-cv64a6s.md`**: a systematic model-vs-RTL divergence on a loop is a wrong `define_insn_reservation`, and this is how you find which one |
 | `profile.py` | a flamegraph attributing cycles to functions *and instructions* |
 | `isa.py` | instruction durations |
 
@@ -155,9 +155,9 @@ Recorded because each of these has to be its own commit, never folded into a cod
 
 1. The harness, with §1's baseline-against-baseline zero result. Nothing is measurable until this
    holds.
-2. `cva6s.md`, validated with `pipeline-checker` and then against the RTL with `cycle_diff.py`.
+2. `openhw-cv64a6s.md`, validated with `pipeline-checker` and then against the RTL with `cycle_diff.py`.
    This is the one place the two rungs cross-check each other.
-3. `cva6s_tune_info`, filling in `docs/gcc-deliverable.md` §3's open fields, each with the
+3. `openhw_cv64a6s_tune_info`, filling in `docs/gcc-deliverable.md` §3's open fields, each with the
    measurement that produced it.
 4. LMS (`docs/lms.md`), which consumes all of the above.
 
