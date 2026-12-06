@@ -26,10 +26,32 @@ fork, and they differ only in source.
 | Baseline GCC | nixpkgs `pkgsCross.riscv64-embedded.buildPackages.gcc`, 16.2.0 | the A/B reference. CVA6's own CI uses a `gcc-15` reference toolchain for the same purpose (`flows/config/compiler.yml`); 16.2.0 is a release branch and closer to what the patch will be reviewed against |
 | GCC upstream base | `gcc-mirror/gcc` @ `cfbb80afc7be9a447a175cb44ac74cd28ea08d8d`, `BASE-VER` 17.0.0 (2026-12-06) | the base of `cva6-gcc`. The fork's `master` was fast-forwarded to it from upstream — a fast-forward, so the fork's history carries no merge — and the branch was cut from there. **Trunk, not `lvx-gcc`**: see "Why `cva6-gcc` is cut from trunk" below |
 | Target triple | **`riscv-none-elf`** | CVA6's `util/toolchain-builder/config/global.sh` sets `--target=riscv-none-elf`, and `flows/config/compiler.yml` agrees (`TARGET_TOOLCHAIN: "riscv-none-elf"`). **Not `riscv64-none-elf`**: `config.gcc` maps `riscv-*` to xlen=32, so this is a *multilib* toolchain defaulting to rv32 with the rv64 multilibs reached by `-march`. An earlier version of `scripts/` used `riscv64-none-elf` and baked `--with-arch` in, which was wrong on both counts |
-| binutils | `binutils-2_41` | `util/toolchain-builder/config/gcc-master-baremetal.sh` |
-| newlib | `newlib-4.4.0` | same; the older `gcc-13.1.0-baremetal` config pins 4.3.0 |
+| binutils | **`binutils-2_46`**, deviating from CVA6's `binutils-2_41` | A deliberate correction, not a preference: CVA6's `gcc-master-baremetal.sh` pairs `GCC_COMMIT=master` with `binutils-2_41` (2023), and **that pairing cannot build**. GCC 17 emits `zca`/`zcd`/`zcf` in its `.attribute arch` string — the Zc\* extensions implied by `c` — and 2.41's assembler rejects them: `Error: unknown prefixed ISA extension 'zca'`, on every compilation. `bfd/elfxx-riscv.c` has no `zca` entry before 2.46. See "Two defects in CVA6's toolchain builder" below |
+| newlib | `newlib-4.4.0` | `util/toolchain-builder/config/gcc-master-baremetal.sh` |
 | GCC configure options | `--target=riscv-none-elf --enable-languages=c --disable-libssp --disable-libgomp --disable-libmudflap`, `CFLAGS=-O2` | `global.sh`'s `GCC_CONFIGURE_OPTS`, verbatim. **No `--with-arch`/`--with-abi`** — the arch comes from the target's `isa.yml` at compile time (`scripts/isa-profile.py`), not from the compiler's default, or the multilib is defeated |
 | Spike | CVA6's vendored tree, `verif/core-v-verif/vendor/riscv/riscv-isa-sim` | `verif/regress/install-spike.sh` builds this one and it already captures the intended Spike configuration. The flake provides the build dependencies, not a Spike |
+
+## Two defects in CVA6's toolchain builder, found by replicating it
+
+Both were found by `scripts/build-toolchain.sh` building into a **clean** prefix, which is the
+case upstream's own flow does not cover. Both are worth reporting to OpenHW alongside the tune
+patch (`docs/gcc-deliverable.md` §5a puts CVA6 toolchain infrastructure in scope).
+
+**1. `gcc-master-baremetal` cannot build.** It pairs `GCC_COMMIT=master` with `binutils-2_41`.
+Current GCC emits `zca`/`zcd`/`zcf` in `.attribute arch`, and binutils 2.41 knows none of them, so
+the assembler rejects every compilation with `unknown prefixed ISA extension 'zca'`. The config
+pins GCC by *branch*, so this broke silently whenever GCC trunk started emitting the Zc names —
+exactly the failure mode of tracking a branch rather than a commit (§"Bumping a pin"). Fixed here
+by taking binutils 2.46; the real fix upstream is either a newer binutils or a pinned GCC commit.
+
+**2. `build-toolchain.sh`'s stage order needs a pre-populated prefix.** It runs binutils → GCC
+(`make all`) → newlib. But `libgcc`'s configure compiles a conftest including `<stdio.h>`, so with
+no libc installed it fails with `cannot compute suffix of object files`. Their README sets
+`INSTALL_DIR=$RISCV`, a prefix that in practice already holds a toolchain, which is why the bug is
+latent. `scripts/build-toolchain.sh` uses the canonical four-stage bootstrap instead — binutils,
+`all-gcc`, newlib, then the full GCC build — which **changes the order and not the configuration**:
+same triple, same configure options, same multilibs, so nothing affecting code generation differs
+from the compiler upstream's script would produce.
 
 ## Two things deliberately not pinned here
 

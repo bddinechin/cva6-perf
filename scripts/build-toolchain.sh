@@ -17,9 +17,17 @@
 #   * No --with-arch / --with-abi. The arch comes from the target's isa.yml at compile time via
 #     scripts/isa-profile.py, not baked into the compiler. Baking it in would defeat the multilib
 #     and disagree with how cook.py invokes the compiler.
-#   * Three stages in order: binutils, GCC, newlib. GCC is built with a plain `make` before newlib
-#     exists, relying on configure setting inhibit_libc -- that is what upstream does, so that is
-#     what we do.
+#   * FOUR stages, not upstream's three. Upstream does binutils -> gcc (`make all`) -> newlib,
+#     which only works if $INSTALL_DIR already holds a libc: libgcc's configure compiles a
+#     conftest that includes <stdio.h>, and without newlib installed it fails with
+#     `cannot compute suffix of object files`. Their README sets INSTALL_DIR=$RISCV, a prefix that
+#     in practice already has a toolchain in it, which is why the bug is latent. Into a clean
+#     prefix it is not. So the sequence here is the canonical newlib cross bootstrap:
+#         binutils -> gcc-stage1 (all-gcc) -> newlib -> gcc (all, now libgcc can see headers)
+#     This changes the ORDER, not the CONFIGURATION: same triple, same configure options, same
+#     multilibs, so nothing that affects code generation differs from upstream's compiler. Adding
+#     --with-newlib --without-headers would also fix it in one pass, but that would deviate from
+#     CVA6's configure options, which is the thing worth keeping verbatim.
 #   * CFLAGS=-O2 for binutils and GCC; CFLAGS_FOR_TARGET for newlib exactly as upstream sets it.
 #
 # Run inside `nix develop .#gcc`: the system here has no gmp.h, so the pinned shell is not a
@@ -33,7 +41,7 @@ SRC_DIR="${SRC_DIR:-$ROOT/src}"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
 INSTALL_DIR=""
 JOBS="$(nproc 2>/dev/null || echo 4)"
-STAGES="binutils gcc newlib"
+STAGES="binutils gcc-stage1 newlib gcc"
 
 usage() {
     cat <<USAGE
@@ -41,7 +49,7 @@ usage: $(basename "$0") --prefix DIR [options]
 
   --prefix DIR   install prefix; becomes TOOLS_PATH in compiler.yml (docs/methodology.md §1)
   --jobs N       parallel make jobs (default: $JOBS)
-  --stages LIST  subset of "binutils gcc newlib" (default: all three, in that order)
+  --stages LIST  subset of "binutils gcc-stage1 newlib gcc" (default: all four, in that order)
   --src DIR      source root (default: \$SRC_DIR, else $ROOT/src)
   --build DIR    build root  (default: \$BUILD_DIR, else $ROOT/build)
 
@@ -86,15 +94,29 @@ build_binutils() {
     make install
 }
 
-build_gcc() {
+gcc_configure() {
     have gcc
     mkdir -p "$BUILD_DIR/gcc"
     cd "$BUILD_DIR/gcc"
+    # CVA6's GCC_CONFIGURE_OPTS, verbatim. Do not add --with-arch/--with-abi (see the header),
+    # and do not add --without-headers: the ordering below makes it unnecessary.
     [ -f Makefile ] || CFLAGS="-O2" CXXFLAGS="-O2" \
         "$SRC_DIR/gcc/configure" \
             --prefix="$INSTALL_DIR" --target="$TARGET" \
             --enable-languages=c \
             --disable-libssp --disable-libgomp --disable-libmudflap
+}
+
+# Stage 1: the compiler only. newlib needs it, and it needs no libc to build.
+build_gcc_stage1() {
+    gcc_configure
+    make -j"$JOBS" all-gcc
+    make install-gcc
+}
+
+# Final: everything else, libgcc included, now that newlib's headers are installed.
+build_gcc() {
+    gcc_configure
     make -j"$JOBS"
     make install
 }
@@ -127,9 +149,10 @@ mkdir -p "$BUILD_DIR" "$INSTALL_DIR"
 for stage in $STAGES; do
     echo "### $stage"
     case "$stage" in
-        binutils) build_binutils ;;
-        gcc)      build_gcc ;;
-        newlib)   build_newlib ;;
+        binutils)   build_binutils ;;
+        gcc-stage1) build_gcc_stage1 ;;
+        newlib)     build_newlib ;;
+        gcc)        build_gcc ;;
         *) echo "unknown stage: $stage" >&2; exit 2 ;;
     esac
 done
