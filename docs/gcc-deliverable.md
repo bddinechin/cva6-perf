@@ -32,6 +32,38 @@ A `RISCV_CORE` entry is worth considering because the identifying values are kno
 `config/target/profile_perf64_axi/spike.yaml`: `mvendorid` 1538 (`0x602`) and `marchid` `0x3`.
 That is what `-mcpu=` and `--with-arch` native detection need.
 
+**Confirmed against a working example, 2026-12-06.** A local GCC 14.2.1 tree (`~/kv4-csw/gcc`)
+adds a `kalray_kv5` tune for a 4-issue in-order RV64G core, and its diff against pristine 14.2.0
+is exactly this five-point shape and nothing more: `kalray-kv5.md` (108 lines),
+`kalray_kv5_1_tune_info` in `riscv.cc`, one `RISCV_TUNE` line, the `riscv-opts.h` enum member, and
+the `riscv.md` tune attribute plus `include`. So §2 is not inferred from reading the backend — it
+is the established shape for adding a tune to it. That example adds **no** `RISCV_CORE` entry, so
+it offers `-mtune=` and no `-mcpu=`; here we can do better, because the identity above is
+published.
+
+### Naming: undecided, with a recommendation
+
+Upstream's `riscv-cores.def` tune strings are lowercase-with-hyphens (`sifive-7-series`,
+`thead-c906`, `xt-c908`, `spacemit-x60`, `mips-p8700`, `arc-v-rhx-100-series`); the pipeline-model
+enum uses underscores; the `.md` file uses hyphens. `kalray-kv5.md` / `kalray_kv5` / `"kv5-1"`
+follows that, and `cva6s.md` / `cva6s` as used throughout this document does not carry a vendor
+prefix the way every recent addition does.
+
+The recommendation is **`openhw-cv64a6s`** — file `openhw-cv64a6s.md`, enum `openhw_cv64a6s`,
+tune string `"openhw-cv64a6s"` — for two reasons:
+
+1. the vendor prefix matches every tune added to this backend since `thead-c906`; and
+2. **the name must carry the configuration, not the family.** `cv64a6` names the 64-bit CVA6
+   family, of which `SuperscalarEn` is set by 16 of 33 targets and unset by 17
+   (`docs/microarchitecture.md` §1). A scalar `cv64a6` wants `issue_rate = 1` and one ALU, which is
+   a different *DFA* and not merely a different `tune_info` — so one tune named for the family
+   cannot serve both, and the superscalar configuration is the entire subject of this work. Hence
+   the trailing `s`.
+
+This is API from the first patch onward, so it wants deciding before any of it is written. **This
+document still says `cva6s` everywhere pending that decision**; renaming is a sweep, not a
+judgement, and `ci/check-docs.py` will catch anything missed.
+
 ## 3. `cva6s_tune_info`, field by field
 
 The fields are `struct riscv_tune_param` at `riscv.cc:280`. Each value below is traceable to a
@@ -50,6 +82,7 @@ anything read so far and must not be guessed into the first patch.
 | `fmv_cost` | **open** | needs the cvfpu read-out |
 | `use_divmod_expansion` | **open** | genuinely open, not merely unmeasured: a data-dependent divider changes the answer relative to a fixed-latency one |
 | `overlap_op_by_pieces` | likely **true** | 128-bit (16 B) D-cache line, two-wide issue, one LSU. The one LSU is the argument against clustering, so this needs the measurement |
+| `cpop`/`cpopw` reservation | **separate from the other ALU types.** The `kalray_kv5` model lumps `cpop` into one 1-cycle ALU group; CVA6S cannot, because `cpop` is excluded from the ALU bypass (`docs/microarchitecture.md` §2), so it needs its own reservation or the bypass gets modelled as applying to it |
 | `fusible_ops` | **none initially** | fusion now lives in `gcc/config/riscv/riscv-fusion.cc`. No CVA6S fusion is known; inventing one before measuring is backwards |
 | `function_align`, `jump_align`, `loop_align` | **open** | `FETCH_WIDTH = 64` with RVC means 2–4 instructions per fetch, so a loop crossing a fetch boundary may cost. Unmeasured |
 | `int_reassoc_width` | **2** as a first value | two issue slots |
@@ -97,6 +130,21 @@ scheduler then cannot separate the pair even where separating them pays — slot
 them, say. Real fusion makes a pair unconditionally cheaper, so gluing it is always safe; this
 bypass pays only if the pair co-issues, and §3's pairing table has cases where it will not. How
 often that over-constraint costs more than the bypass gains is unmeasured.
+
+### The cheap bypasses to not forget
+
+Separate from §4's hard question, and taken from the `kalray_kv5` example: all three of its
+`define_bypass` entries have one form — producer → **store**, guarded by
+`riscv_store_data_bypass_p`:
+
+```
+(define_bypass 2 "kalray_kv5_load" "kalray_kv5_store" "riscv_store_data_bypass_p")
+```
+
+A store needs its *data* operand a cycle later than its address, so the producer→store latency
+drops by one. A standard idiom, applies to CVA6S unchanged, costs three lines, and is independent
+of everything hard here. Worth writing first, so the DFA is doing something useful before §4 is
+settled.
 
 **It is also the same question the modulo scheduler asks.** `docs/lms.md` §6 records the
 constraint from the LVX engine: a modulo scheduler derives RecMII from its arc set up front, so a
