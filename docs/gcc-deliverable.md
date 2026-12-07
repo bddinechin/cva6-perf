@@ -110,7 +110,9 @@ Two reasons, and the second is the substantive one:
 
 **`CVA6S` remains the name of the hardware**, and is not affected by this: the core configuration
 is CVA6S, the GCC tune that targets it is `openhw-cv64a6s`, and `GLOSSARY.md` keeps them distinct.
-This repository is still called `gcc-cva6s`, which names the hardware it targets.
+This repository is called `cva6-perf`, which names the activity rather than the deliverable: by
+volume it is a measurement harness whose output is a GCC patch, and nothing in it is specific to
+GCC being the compiler measured.
 
 ## 2b. Written, 2026-12-06
 

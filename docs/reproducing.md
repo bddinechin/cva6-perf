@@ -10,7 +10,7 @@ an hour of wall time, most of it the two compilers.
 
 | What | Where | At |
 | --- | --- | --- |
-| This repository | `github.com/bddinechin/gcc-cva6s` | `main` |
+| This repository | `github.com/bddinechin/cva6-perf` | `main` |
 | GCC under test | the **`gcc/` submodule** of this repository | the commit it records, on `cva6-gcc` |
 | CVA6 RTL and flow | `github.com/openhwfoundation/cva6` | the commit in `docs/pins.md`, **not** a branch |
 | binutils | `sourceware.org/git/binutils-gdb.git` | tag `binutils-2_46` |
@@ -23,11 +23,11 @@ GCC is not cloned separately: it is a submodule, so its pin is a git object that
 ```sh
 # Layout assumed below; any paths work, these are what the examples use.
 # About 300 KB: the documents, the scripts, the pins.
-git clone git@github.com:bddinechin/gcc-cva6s.git ~/gcc-cva6s
+git clone git@github.com:bddinechin/cva6-perf.git ~/cva6-perf
 
 # The compiler, when you want to build it. Roughly 1.5 GB, and unavoidably so --
 # that figure IS a depth-1 clone of one GCC branch.
-git -C ~/gcc-cva6s submodule update --init --depth 1 gcc
+git -C ~/cva6-perf submodule update --init --depth 1 gcc
 
 mkdir -p ~/cva6-rtl && cd ~/cva6-rtl
 git clone --filter=blob:none https://github.com/openhwfoundation/cva6.git cva6
@@ -46,7 +46,7 @@ patches and report `Completed successfully`. The recipe's own submodule step can
 
 ## 2. The shell
 
-Everything below runs inside `nix develop ~/gcc-cva6s`. It pins Verilator 5.050 — the version
+Everything below runs inside `nix develop ~/cva6-perf`. It pins Verilator 5.050 — the version
 CVA6 itself pins — plus `dtc`, the Python environment `cook.py` needs, and what building GCC,
 binutils, newlib and Spike needs.
 
@@ -59,7 +59,7 @@ Spike's `fesvr` finds `svdpi.h`). There is deliberately **no** shell-wide `CXXFL
 ## 3. Build the toolchain
 
 ```sh
-cd ~/gcc-cva6s
+cd ~/cva6-perf
 nix develop .#gcc --command ./scripts/build-toolchain.sh \
     --prefix ~/cva6-toolchain/install/cva6-gcc-$(git -C ~/cva6-toolchain/src/gcc rev-parse --short HEAD) \
     --jobs "$(nproc)"
@@ -81,7 +81,7 @@ Delete the build tree rather than re-running make.
 ## 4. Build Spike
 
 ```sh
-nix develop ~/gcc-cva6s --command ~/gcc-cva6s/scripts/build-spike.sh \
+nix develop ~/cva6-perf --command ~/cva6-perf/scripts/build-spike.sh \
     --cva6 ~/cva6-rtl/cva6 --jobs "$(nproc)" --force
 ```
 
@@ -118,17 +118,17 @@ the first measurement.
 ```sh
 export CVA6=~/cva6-rtl/cva6 CONFIG_DIR=~/cva6-rtl/config
 cd $CVA6
-nix develop ~/gcc-cva6s --command ./cook.py git-dependencies
-nix develop ~/gcc-cva6s --command ./cook.py verilator-testharness-comp \
+nix develop ~/cva6-perf --command ./cook.py git-dependencies
+nix develop ~/cva6-perf --command ./cook.py verilator-testharness-comp \
     --target profile_perf64_axi --trace-mode notrace -j "$(nproc)"
 ```
 
 Then the micro-benchmark, whose numbers are read from the RVFI trace rather than printed:
 
 ```sh
-nix develop ~/gcc-cva6s --command ./cook.py sw-compile \
+nix develop ~/cva6-perf --command ./cook.py sw-compile \
     -t profile_perf64_axi -c cva6s-arm-a --out microlat \
-    ~/gcc-cva6s/micro/latency.c \
+    ~/cva6-perf/micro/latency.c \
     $CVA6/verif/tests/custom/common/syscalls.c $CVA6/verif/tests/custom/common/crt.S \
     --inc $CVA6/verif/sim/user_extension --inc $CVA6/verif/tests/custom/env \
     --inc $CVA6/verif/tests/custom/common \
@@ -137,11 +137,11 @@ nix develop ~/gcc-cva6s --command ./cook.py sw-compile \
     --options fvisibility=hidden --options nostartfiles \
     --options fno-tree-loop-distribute-patterns
 
-nix develop ~/gcc-cva6s --command ./cook.py verilator-testharness-run \
+nix develop ~/cva6-perf --command ./cook.py verilator-testharness-run \
     -t profile_perf64_axi -n microlat --sim-timeout 900
 
 B=$CVA6/build/profile_perf64_axi
-~/gcc-cva6s/scripts/trace-latency.py \
+~/cva6-perf/scripts/trace-latency.py \
     $B/simulation/sim_rtl_verilator_testharness/microlat/trace_rvfi_hart_00.dasm \
     $B/compile/microlat/microlat.elf \
     --nm ~/cva6-toolchain/install/cva6-gcc-<rev>/bin/riscv-none-elf-nm --only t_
@@ -175,7 +175,7 @@ for `profile_perf64_axi` as pinned.
 To measure what a configuration change costs rather than estimate it:
 
 ```sh
-nix develop ~/gcc-cva6s --command ./cook.py hwconfig-forge \
+nix develop ~/cva6-perf --command ./cook.py hwconfig-forge \
     -f perf64_lp1 -t profile_perf64_axi -p NrLoadPipeRegs=1
 ```
 

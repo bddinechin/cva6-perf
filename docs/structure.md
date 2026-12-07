@@ -11,7 +11,7 @@ conspicuous absences, and each is a decision. This document is the reasons.
 
 | | Holds | Does not hold |
 | --- | --- | --- |
-| This repository, `bddinechin/gcc-cva6s` | the record, the pins, the harness, the gates, **and the GCC changes as the `gcc/` submodule** | RTL, benchmark logs |
+| This repository, `bddinechin/cva6-perf` | the record, the pins, the harness, the gates, **and the GCC changes as the `gcc/` submodule** | RTL, benchmark logs |
 | `bddinechin/gcc`, branch `cva6-gcc` | the GCC changes — reached *through* the submodule, not cloned separately | anything CVA6-specific that is not compiler source |
 | `openhwfoundation/cva6`, pinned commit | the RTL, the ISA profile, the simulation flow, the cycle model | — |
 

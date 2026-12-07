@@ -166,7 +166,7 @@
             # flags belong to the build: scripts/build-spike.sh carries that one.
 
             shellHook = ''
-              echo "gcc-cva6s: verilator $(verilator --version | cut -d' ' -f2)"
+              echo "cva6-perf: verilator $(verilator --version | cut -d' ' -f2)"
               echo
               echo "  scripts/build-toolchain.sh      build a toolchain at CVA6's triple"
               echo "  scripts/isa-profile.py          the target's march/mabi and the ISS command"

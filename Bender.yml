@@ -13,7 +13,7 @@
 # its own commit, never folded into a codegen change. See docs/pins.md.
 
 package:
-  name: gcc-cva6s
+  name: cva6-perf
   authors:
     - "Benoît Dupont de Dinechin <benoit.dinechin@gmail.com>"
 

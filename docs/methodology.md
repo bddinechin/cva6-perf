@@ -30,7 +30,7 @@ gcc-baseline: &gcc_baseline
   NM: "riscv64-none-elf-nm"
   TARGET_TOOLCHAIN: "riscv64-none-elf"
 
-gcc-cva6s: &gcc_cva6s
+gcc-tuned: &gcc_tuned
   TOOLS_PATH: "<the fork's build>"
   ...
 ```
