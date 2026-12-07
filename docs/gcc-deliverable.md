@@ -206,8 +206,20 @@ was removed from this branch, and §5a's test would reject it: nothing outside `
 move for a CVA6 tune unless the CVA6 microarchitecture cannot be described without it. Delaying
 sched2 can be done entirely inside `riscv_option_override` and `riscv_reorg`, so it must be.
 
-**Not decided, and not yet needed.** Neither half is implemented. The EBB flag has a number
-attached and no decision; the pass move has a precedent and no requirement until LMS exists.
+**Status: the first half is implemented, the second is not.**
+`riscv_override_options_internal` implies `flag_sched2_use_superblocks` for this microarchitecture
+when not optimising for size, through `SET_OPTION_IF_UNSET` so `-fno-sched2-use-superblocks` still
+wins. `docs/methodology.md` §3a records the equivalence check: the backend default reproduces the
+explicitly-passed flag in every field, and the `-fno-` path reproduces the compiler before the
+change in every field. The `-Os` guard is there because `flag_schedule_insns_after_reload` is
+`OPT_LEVELS_2_PLUS`, so sched2 does run at `-Os`, and the wider window costs about 1% of text.
+
+**What a reviewer will still ask**, and the answer we have: no other backend sets this flag, and
+ours is one benchmark at one iteration on one RTL configuration. That is an argument for measuring
+a second workload before proposing it, not for leaving a measured 0.75% on the table meanwhile. It
+is one gated line and reverts to a one-line deletion.
+
+**The pass move stays unimplemented**, and has a precedent but no requirement until LMS exists.
 
 ## 3. `openhw_cv64a6s_tune_info`, field by field
 

@@ -204,20 +204,20 @@ co-issued.
 
 | tune | ROI cycles | CM/MHz | insns | dual-issue cycles | occupied | idle |
 | --- | --- | --- | --- | --- | --- | --- |
-| `generic` | 211,329 | **4.732** | 255,873 | 85,681 (50.3%) | 170,192 | 41,137 |
-| `rocket` | 211,329 | 4.732 | 255,873 | 85,681 | 170,192 | 41,137 |
-| `generic-ooo` | 215,730 | 4.635 | 255,104 | 81,361 (46.8%) | 173,743 | 41,987 |
-| `openhw-cv64a6s` | 212,154 | 4.714 | 256,190 | **92,504 (56.5%)** | 163,686 | **48,468** |
+| `generic` | 211,330 | **4.732** | 255,874 | 85,680 (50.3%) | 170,194 | 41,136 |
+| `rocket` | 211,330 | 4.732 | 255,874 | 85,680 | 170,194 | 41,136 |
+| `generic-ooo` | 215,715 | 4.636 | 255,105 | 81,361 (46.8%) | 173,744 | 41,971 |
+| `openhw-cv64a6s` | 212,146 | 4.714 | 256,191 | **92,505 (56.5%)** | 163,686 | **48,460** |
 
 **`generic` and `rocket` are identical here** — same cycles, instructions and co-issue counts.
 They share the `generic` pipeline model and their `tune_info` differences do not bite on this code,
 so the compiler's default behaviour on CVA6 is `generic.md`'s one-wide machine.
 
-**The pairing rules work.** `openhw-cv64a6s` co-issues in 92,504 cycles against `generic`'s 85,681
-— **8.0% more** — and commits the same work in 6,506 fewer *occupied* cycles. A one-wide model
+**The pairing rules work.** `openhw-cv64a6s` co-issues in 92,505 cycles against `generic`'s 85,680
+— **8.0% more** — and commits the same work in 6,508 fewer *occupied* cycles. A one-wide model
 cannot do that, so §3 of `docs/microarchitecture.md` is earning its keep.
 
-**The gain is lost to stalls.** Idle cycles rise from 41,137 to 48,468, +7,331: the schedule is
+**The gain is lost to stalls.** Idle cycles rise from 41,136 to 48,460, +7,324: the schedule is
 denser where it issues and emptier elsewhere. Net +0.39% on total cycles. So the resource model is
 right and something in the *latency* model is wrong — which points at the omitted ALU bypass,
 where the model says 1.0 and the hardware does 0.50. A scheduler told a dependent ALU pair costs a
@@ -238,7 +238,7 @@ same compiler build, so the `generic` column is a control rather than a carried-
 
 | tune | ROI cycles | CM/MHz | insns | dual-issue | occupied | idle |
 | --- | --- | --- | --- | --- | --- | --- |
-| `generic` (control, rebuilt) | 211,330 | 4.732 | 255,874 | 85,680 (50.3%) | 170,194 | 41,137 |
+| `generic` (control, rebuilt) | 211,330 | 4.732 | 255,874 | 85,680 (50.3%) | 170,194 | 41,136 |
 | `openhw-cv64a6s`, no bypass | 212,146 | 4.714 | 256,191 | 92,505 (56.5%) | 163,686 | 48,460 |
 | `openhw-cv64a6s` **+ bypass** | **211,018** | **4.739** | 256,203 | **92,763 (56.8%)** | 163,440 | 47,578 |
 
@@ -251,7 +251,7 @@ deterministic, which is what makes the 1,128-cycle difference below readable.
 *faster* than the default tune rather than 824 slower: 4.739 against 4.732, +0.15%. It bought 882
 of those cycles back as idle time and the rest as co-issue.
 
-**It is not the whole defect.** Idle cycles are still 47,578 against `generic`'s 41,137 — **+6,441**
+**It is not the whole defect.** Idle cycles are still 47,578 against `generic`'s 41,136 — **+6,442**
 — so the tuned schedule continues to stall far more than the one-wide schedule and only wins
 because it co-issues 6.5 points more often. §4's bypass was one latency error, not the latency
 error.
@@ -298,7 +298,7 @@ give the post-reload scheduler a window larger than one block. The flag is in `c
 
 | tune | flag | ROI cycles | CM/MHz | insns | dual-issue | occupied | idle |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `generic` | — | 211,330 | 4.732 | 255,874 | 85,680 (50.3%) | 170,194 | 41,137 |
+| `generic` | — | 211,330 | 4.732 | 255,874 | 85,680 (50.3%) | 170,194 | 41,136 |
 | `generic` | `-fsched2-use-superblocks` | 210,738 | 4.745 | 258,545 | 87,538 (51.2%) | 171,007 | 39,731 |
 | `openhw-cv64a6s` | — | 211,018 | 4.739 | 256,203 | 92,763 (56.8%) | 163,440 | 47,578 |
 | `openhw-cv64a6s` | `-fsched2-use-superblocks` | **208,838** | **4.788** | 259,006 | 91,809 (54.9%) | 167,197 | 41,641 |
@@ -315,7 +315,8 @@ are a 6-instruction pointer chase and a switch with tiny arms. The model was rig
 was too small.
 
 **The residual idle cycles were mostly this, not a latency error.** Idle falls 47,578 → 41,641,
-−5,937, which closes almost all of the +6,441 gap against `generic` that the ALU bypass had left.
+−5,937, which closes almost all of the +6,442 gap against `generic` that the ALU bypass had left:
+the tune now idles 505 cycles more than `generic` rather than 6,442.
 Per-symbol, for `openhw-cv64a6s`:
 
 | symbol | stalls, single-block | stalls, EBB | Δ |
@@ -356,6 +357,45 @@ and `flag_fold_mem_offsets` through `SET_OPTION_IF_UNSET`, so turning `flag_sche
 on for this tune would use an idiom already in the file. But **no backend in GCC sets that flag**,
 which means we would be the first and a reviewer will ask why. The answer is the measurement above
 rather than a preference. Recorded in `docs/gcc-deliverable.md` §2c.
+
+### Enabled in the backend, and the equivalence checked — 2026-12-07
+
+`riscv_override_options_internal` now implies the flag for this microarchitecture:
+
+```c
+  if (riscv_microarchitecture == openhw_cv64a6s && !opts->x_optimize_size)
+    SET_OPTION_IF_UNSET (&global_options, &global_options_set,
+			 flag_sched2_use_superblocks, 1);
+```
+
+Three axes checked out of the built compiler with `-Q --help=optimizers`, not inferred: enabled at
+`-O3` for `openhw-cv64a6s`, `-lp1` and `-lp2` and disabled for `generic`; disabled at `-Os` for all
+three, because `flag_schedule_insns_after_reload` is `OPT_LEVELS_2_PLUS` so sched2 does run there
+and the wider window costs about 1% of text; and disabled when `-fno-sched2-use-superblocks` is
+given, so the user override still wins.
+
+The measurement that matters is equivalence — enabling it in the backend must do *exactly* what
+passing it on the command line did, and nothing more:
+
+| build | ROI cycles | insns | occupied | idle | dual-issue | reproduces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `-mtune=openhw-cv64a6s` | 208,838 | 259,006 | 167,197 | 41,641 | 91,809 | the flag passed explicitly, every field |
+| ... `-fno-sched2-use-superblocks` | 211,018 | 256,203 | 163,440 | 47,578 | 92,763 | the compiler before this change, every field |
+| `-mtune=generic` | 211,330 | 255,874 | 170,194 | 41,136 | 85,680 | unchanged |
+
+All three `*** SUCCESS *** (tohost = 0)`. So the backend default is the flag and the `-fno-` path is
+the old compiler, both exactly.
+
+### A note on the numbers above, and why they moved by ones
+
+Every figure in §3a now comes from `scripts/roi-profile.py`. The first tables were built from
+ad-hoc shell pipelines, and re-extracting the preserved traces with the script moved several
+figures by one to fifteen cycles — `generic`'s idle count from 41,137 to 41,136, `generic-ooo`'s ROI
+from 215,730 to 215,715. The cause is dull and worth stating anyway: a cycle span measured as
+`last - first` and a stall total summed over inter-commit gaps disagree at the endpoints, and two
+pipelines written a day apart disagreed about which. No conclusion here turns on fifteen cycles,
+but a document that quotes two conventions cannot be checked, so the tool is now the only source
+and the tables were renumbered to it.
 
 **This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
 this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
