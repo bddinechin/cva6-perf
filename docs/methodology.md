@@ -282,6 +282,81 @@ Two kernels are *losses*, and they are not the ones the bypass addresses:
 So the next two measurements are `mul`/`div` latency and the taken-branch penalty, by the same
 micro-benchmark route as §5a of `docs/microarchitecture.md`, not another model guess.
 
+### With `-fsched2-use-superblocks` — the tuning advantage grows six-fold
+
+`-fdump-passes` on the CoreMark build settles what sched2 was actually doing: `rtl-sched2 : ON`,
+but `tree-tracer : OFF`, `rtl-bbpart : OFF`, `rtl-loop2_doloop : OFF`, `rtl-sms : OFF`. And
+`schedule_insns` calls `sched_rgn_init (reload_completed)`, whose parameter is `single_blocks_p` —
+so after reload it takes `find_single_block_region ()` and schedules **one basic block at a time**.
+The dumps confirm it: sched1 emits a REGIONS table (503 regions of one block and one of eight);
+sched2 emits none and schedules 446 blocks individually.
+
+`-fsched2-use-superblocks` routes `rest_of_handle_sched2` to `schedule_ebbs ()` instead. These are
+extended basic blocks, **not** superblocks — no tail duplication, so no merged exits — but they do
+give the post-reload scheduler a window larger than one block. The flag is in `common.opt` with no
+`Init()` and no entry in any `-O` level table in `opts.cc`, so it is off at every level.
+
+| tune | flag | ROI cycles | CM/MHz | insns | dual-issue | occupied | idle |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `generic` | — | 211,330 | 4.732 | 255,874 | 85,680 (50.3%) | 170,194 | 41,137 |
+| `generic` | `-fsched2-use-superblocks` | 210,738 | 4.745 | 258,545 | 87,538 (51.2%) | 171,007 | 39,731 |
+| `openhw-cv64a6s` | — | 211,018 | 4.739 | 256,203 | 92,763 (56.8%) | 163,440 | 47,578 |
+| `openhw-cv64a6s` | `-fsched2-use-superblocks` | **208,838** | **4.788** | 259,006 | 91,809 (54.9%) | 167,197 | 41,641 |
+
+**The flag is worth 3.7× more to the tuned model than to the default.** It buys `generic` 592
+cycles (−0.28%) and `openhw-cv64a6s` 2,180 (−1.03%). So the advantage of the pipeline model over
+the compiler's default goes from 312 cycles (0.15%) to **1,900 cycles (0.90%)** — six-fold — purely
+by widening the region the scheduler may reorder within.
+
+**That is the expected shape of the effect, and it is the argument for the superblock work.** A
+dual-issue resource model can only pay off where there is independent work within reach of the
+issue window. A post-RA basic-block scheduler in this code has almost none: CoreMark's hot kernels
+are a 6-instruction pointer chase and a switch with tiny arms. The model was right and the window
+was too small.
+
+**The residual idle cycles were mostly this, not a latency error.** Idle falls 47,578 → 41,641,
+−5,937, which closes almost all of the +6,441 gap against `generic` that the ALU bypass had left.
+Per-symbol, for `openhw-cv64a6s`:
+
+| symbol | stalls, single-block | stalls, EBB | Δ |
+| --- | --- | --- | --- |
+| `core_state_transition` | 22,105 | 17,067 | **−5,038** |
+| `matrix_test` | 6,882 | 5,947 | −935 |
+| `core_bench_list` | 9,872 | 9,811 | −61 |
+
+`core_state_transition` — the branch-dense FSM — accounts for five sixths of the gain, and its
+stalls now sit *below* `generic`'s 18,324 rather than 2,739 above. Correcting `branch_cost` was the
+wrong next move: the scheduler was not mispricing those branches, it was forbidden from looking
+across them.
+
+**`core_bench_list` is untouched, and that is checkable rather than inferred.** Its hot loop
+disassembles byte-identically with and without the flag:
+
+```asm
+80002e1a: ld   a5,0(a5)      ; finder = finder->next
+80002e1c: beqz a5,80002e2a
+80002e1e: ld   a4,8(a5)      ; finder->info
+80002e20: ld   a3,8(sp)      ; the key, spilled and reloaded each iteration
+80002e22: lh   t0,2(a4)      ; info->idx
+80002e26: bne  t0,a3,80002e1a
+```
+
+One block, a three-deep dependent load chain, 2,895 iterations. At the measured 2-cycle load-to-use
+through an address operand that is a 6-cycle floor, and no scheduling region of any shape can beat
+it. EBB formation did move the prologue's `li` initialisations up across three early-exit branches,
+which is where the +2,803 executed instructions come from — speculative motion into a hotter
+block, paid for several times over.
+
+**Dual-issue went *down* while cycles improved**, 56.8% → 54.9% of occupied cycles. Co-issue rate
+is a diagnostic, not the objective; §4's rule applies to it as much as to anything else here.
+
+**Open decision for the deliverable.** `riscv_option_override` already sets
+`param_sched_pressure_algorithm`, `param_sched_autopref_queue_depth`, `param_cycle_accurate_model`
+and `flag_fold_mem_offsets` through `SET_OPTION_IF_UNSET`, so turning `flag_sched2_use_superblocks`
+on for this tune would use an idiom already in the file. But **no backend in GCC sets that flag**,
+which means we would be the first and a reviewer will ask why. The answer is the measurement above
+rather than a preference. Recorded in `docs/gcc-deliverable.md` §2c.
+
 **This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
 this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
 the same caveat. It is sound for A/B comparison on identical RTL and useless as a published

@@ -149,6 +149,66 @@ model changes ordering rather than selection; ten optimisation-level and tune co
 and link without ICE. **Not verified:** that any of it is *faster*. No cycle has been measured, and
 `docs/methodology.md` §1's baseline-against-baseline check has still not been run.
 
+## 2c. Where the post-reload scheduler runs, and how wide its window is
+
+Two separable decisions, both measured rather than argued, and both **open**.
+
+### Widening the window: `-fsched2-use-superblocks`
+
+`schedule_insns` calls `sched_rgn_init (reload_completed)`, and that parameter is
+`single_blocks_p` — so the post-reload scheduler takes `find_single_block_region ()` and works one
+basic block at a time. `-fsched2-use-superblocks` routes `rest_of_handle_sched2` to
+`schedule_ebbs ()` instead, which gives extended basic blocks: a window wider than one block, but
+**not** superblocks — no tail duplication, so no merged exits.
+
+`docs/methodology.md` §3a measures it as worth 2,180 CoreMark ROI cycles to this tune against 592
+to the compiler's default, which takes the model's advantage from 0.15% to 0.90%. That ratio is the
+point: a dual-issue resource model can only pay where independent work is inside the issue window,
+and a post-RA basic block in this code often holds none.
+
+| for | against |
+| --- | --- |
+| Measured 3.7× more valuable here than to the default tune | **No backend in GCC sets this flag.** We would be first, and a reviewer will ask why |
+| `riscv_option_override` already sets `param_sched_pressure_algorithm`, `param_sched_autopref_queue_depth`, `param_cycle_accurate_model` and `flag_fold_mem_offsets` through `SET_OPTION_IF_UNSET`, so the idiom is in the file | It changes a target-independent pass's behaviour from the backend, which is exactly the class of change §5a's inclusion test treats with suspicion |
+| It is a one-line `SET_OPTION_IF_UNSET` gated on the tune, and a user `-fno-` still wins | One benchmark, one iteration. §4 of `docs/methodology.md` applies |
+
+### Moving the pass: sched2 from machine-dependent reorg
+
+A target may decline the generic post-reload scheduler and run it itself, later. The precedent is
+not exotic:
+
+- **c6x** needs no new hook at all. `c6x_option_override` saves `flag_schedule_insns_after_reload`
+  into a file-static and zeroes the global; `c6x_reorg` then does its own scheduling and bundling.
+  `flag_modulo_sched` is captured and zeroed the same way.
+- **ia64** gates its own `ia64_reorg` on the saved flag, recomputing what it needs.
+- **LVX** (`lvx-csw/lvx-gcc`, `gcc/config/lvx/lvx.cc:14133`) adds a `TARGET_DELAY_SCHED2` hook to
+  `target.def`, which `pass_sched2::gate` consults, and then runs the whole late pipeline inside
+  `lvx_machine_dependent_reorg`: `compute_bb_for_insn ()`, superblock formation for inner loops,
+  LMS taking ownership of its blocks, `df_analyze`, register renaming through inner loops,
+  `schedule_ebbs ()`, bundle debug fixup, and `variable_tracking_main ()` again.
+
+**`pass_free_cfg` running first is not an obstacle.** It is undone by `compute_bb_for_insn ()`,
+which is the first thing both `ia64_reorg` and `lvx_machine_dependent_reorg` do. The real cost is
+the rest of the list: variable tracking has already run at its normal place, so a target that
+reorders code afterwards has to re-run it, and `pass_late_compilation`'s own comment — *"No
+target-independent code motion is allowed beyond this point"* — becomes a convention the target is
+knowingly overriding rather than a wall.
+
+**What this would be for.** Not the EBB window, which `-fsched2-use-superblocks` already buys at
+the normal place. It is for ordering: a pass that must own blocks *before* sched2 sees them — LMS —
+and a superblock former that must run after the generic post-RA passes have finished moving code.
+That is precisely why LVX is built this way, and `docs/lms.md` §2 should be read against it rather
+than in isolation.
+
+**Which route for CVA6, if either.** The c6x form, because it needs no `target.def` change. A new
+target-independent hook is the same class of change as the `reorder2_reconsider_disabled_bb_p` that
+was removed from this branch, and §5a's test would reject it: nothing outside `config/riscv` should
+move for a CVA6 tune unless the CVA6 microarchitecture cannot be described without it. Delaying
+sched2 can be done entirely inside `riscv_option_override` and `riscv_reorg`, so it must be.
+
+**Not decided, and not yet needed.** Neither half is implemented. The EBB flag has a number
+attached and no decision; the pass move has a precedent and no requirement until LMS exists.
+
 ## 3. `openhw_cv64a6s_tune_info`, field by field
 
 The fields are `struct riscv_tune_param` at `riscv.cc:280`. Each value below is traceable to a
