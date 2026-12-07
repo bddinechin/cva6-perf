@@ -24,6 +24,7 @@ the RTL is pinned through Bender, and the compiler lives in a fork pinned throug
 | `docs/lms.md` | Late Modulo Scheduling: why GCC's `-fmodulo-sched` is neither late nor applicable here, where the pass goes, and how an existing LVX implementation gets its core promoted to a target-independent pass with CVA6S as the second consumer |
 | `docs/isa-profile.md` | The ISA profile and the ISS: how to run Spike constrained to the target's own extension profile, and the five things the RTL implements that `march` does not expose |
 | `docs/methodology.md` | How a code generator change gets measured: the upstream A/B mechanism, the three rungs, which simulator and what the second one is for, and what invalidates a number |
+| `docs/reproducing.md` | What to clone and run to stand this up on another machine, with the traps that make a failure look like a pass |
 | `docs/pins.md` | What is pinned where and why, and how a pin moves |
 | `docs/structure.md` | How and why this repository is laid out as it is: the three pinning layers, why GCC counts as a tool, why the record precedes the code, and what would change the shape |
 | `scripts/build-toolchain.sh` | Builds a bare-metal toolchain in the same environment CVA6 uses — triple `riscv-none-elf`, binutils 2.41, newlib 4.4.0, and CVA6's own GCC configure options verbatim — from a GCC tree of your choosing. The two arms of an A/B are this invocation with a different `--src`/`--prefix` |
