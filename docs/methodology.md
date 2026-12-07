@@ -196,6 +196,38 @@ a measured size attached.
 Secondary candidates, both still **open** in §3: `branch_cost = 3` is a guess and CoreMark is
 branch-heavy; `int_div = 34` is a placeholder.
 
+### Decomposed against three other tunes — the model works, and loses the gain to stalls
+
+Same RTL, same `march`/`mabi` from `isa.yml`, same `-O3 -funroll-all-loops`; only `-mtune` varies.
+Dual-issue and occupancy counted from the trace, where two commits sharing a cycle stamp were
+co-issued.
+
+| tune | ROI cycles | CM/MHz | insns | dual-issue cycles | occupied | idle |
+| --- | --- | --- | --- | --- | --- | --- |
+| `generic` | 211,329 | **4.732** | 255,873 | 85,681 (50.3%) | 170,192 | 41,137 |
+| `rocket` | 211,329 | 4.732 | 255,873 | 85,681 | 170,192 | 41,137 |
+| `generic-ooo` | 215,730 | 4.635 | 255,104 | 81,361 (46.8%) | 173,743 | 41,987 |
+| `openhw-cv64a6s` | 212,154 | 4.714 | 256,190 | **92,504 (56.5%)** | 163,686 | **48,468** |
+
+**`generic` and `rocket` are identical here** — same cycles, instructions and co-issue counts.
+They share the `generic` pipeline model and their `tune_info` differences do not bite on this code,
+so the compiler's default behaviour on CVA6 is `generic.md`'s one-wide machine.
+
+**The pairing rules work.** `openhw-cv64a6s` co-issues in 92,504 cycles against `generic`'s 85,681
+— **8.0% more** — and commits the same work in 6,506 fewer *occupied* cycles. A one-wide model
+cannot do that, so §3 of `docs/microarchitecture.md` is earning its keep.
+
+**The gain is lost to stalls.** Idle cycles rise from 41,137 to 48,468, +7,331: the schedule is
+denser where it issues and emptier elsewhere. Net +0.39% on total cycles. So the resource model is
+right and something in the *latency* model is wrong — which points at the omitted ALU bypass,
+where the model says 1.0 and the hardware does 0.50. A scheduler told a dependent ALU pair costs a
+full cycle tries to fill the gap between producer and consumer, and when it has nothing to put
+there the slot goes empty: a stall manufactured by a cost error rather than by the hardware.
+
+**And the control validates the method.** `generic-ooo` is 2.08% *worse* with the lowest co-issue
+rate of the four, so an inappropriate DFA costs real cycles on this core. The model is not failing
+because pipeline descriptions do not matter here.
+
 **This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
 this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
 the same caveat. It is sound for A/B comparison on identical RTL and useless as a published
