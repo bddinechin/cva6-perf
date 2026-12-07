@@ -30,14 +30,13 @@ the RTL is pinned through Bender, and the compiler lives in a fork pinned throug
 | `scripts/isa-profile.py` | Resolves the target's `march`/`mabi` and the ISS command from the pinned checkout, so the compiler and the simulator cannot drift apart. `--compare-rtl` reproduces the finding in `docs/isa-profile.md` §3 from the files |
 | `ci/check-pins.py` | Gate: the pins agree across `Bender.yml`, `flake.nix`, `flake.lock` and `docs/pins.md` |
 | `ci/check-docs.py` | Gate: the documents' paths exist and every `§N` reference resolves |
-| `flake.nix` | The pinned tools: Verilator 5.050, `bender`, the baseline RISC-V GCC, and what building GCC and Spike needs |
+| `flake.nix` | The pinned tools: Verilator 5.050 and what building GCC, binutils, newlib and Spike needs. Deliberately no cross toolchain and no `bender` — see the comments there |
 | `Bender.yml` | The RTL pin, and the only one |
 
 ## Getting started
 
 ```sh
-nix develop                       # Verilator 5.050, bender, riscv64-none-elf GCC 16.2.0
-bender checkout                   # materialise the CVA6 pin
+nix develop                       # Verilator 5.050, dtc, and the build dependencies
 ./scripts/isa-profile.py          # the target's march/mabi and the ISS invocation
 ./scripts/isa-profile.py --compare-rtl
 python3 ci/check-pins.py          # what CI runs
@@ -61,7 +60,7 @@ binutils 2.46 and newlib 4.4.0, eight multilibs with `libgcc.a` and `libc.a` for
 *unknown cpu*, which is the gap this repository exists to close, now confirmed by running the
 compiler rather than by reading `riscv-cores.def`.
 
-**Still not run:** `bender checkout`, any simulator build, any benchmark, any baseline. Every
+**Still not run:** any simulator build, any benchmark, any baseline. Every
 simulation command in these documents is read from the pinned recipe sources rather than from a
 transcript, and every document's last section says what in it is unverified.
 

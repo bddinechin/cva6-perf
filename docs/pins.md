@@ -6,9 +6,19 @@ Three layers, nothing pinning the same thing twice:
 
 | Layer | Pins | Lives in | Moves when |
 | --- | --- | --- | --- |
-| Nix flake | Verilator, `bender`, the baseline GCC, Python, Spike's build dependencies | `flake.nix` + `flake.lock` | an input is bumped deliberately and the gates still pass |
-| Bender | CVA6, at an explicit commit | `Bender.yml` | the pin is raised on purpose, with the reason in the commit message |
+| Nix flake | Verilator, Python, `dtc`, and what building GCC, binutils, newlib and Spike needs | `flake.nix` + `flake.lock` | an input is bumped deliberately and the gates still pass |
+| Bender | CVA6, at an explicit commit — **as a statement, not as a build step** | `Bender.yml` | the pin is raised on purpose, with the reason in the commit message |
 | Fork | the GCC changes | `bddinechin/gcc`, branch `cva6-gcc` | a rebase onto a new upstream base, as its own piece of work |
+
+**Bender states the pin; it does not fetch anything.** Corrected 2026-12-07. `Bender.yml` is the
+pin of record and `ci/check-pins.py` holds it equal to this document, but nothing here runs
+`bender`: CVA6's own flow resolves its RTL dependencies through git submodules and patches
+declared in `flows/repo_config/dependencies.yml` (`flows/recipes/git_dependencies.py`), and
+`flows/recipes/verilator_testharness_comp.py` invokes `verilator` directly. The resolver had been
+provisioned in the flake for a step that does not exist, and was removed — which also sidestepped
+nixpkgs' bender 0.32.1 being broken twice over (its `cargo test` SIGSEGVs, and past that its
+install phase fails on an empty shell-completion file). The CVA6 checkout is a plain clone at the
+recorded commit, read-only, outside this repository.
 
 **GCC is a tool, so Nix pins it — not Bender.** That is the one place this repository's shape is
 not obvious: the thing being developed is a compiler, and the layering rule still puts it with
@@ -20,7 +30,7 @@ fork, and they differ only in source.
 | What | Pin | Why this one |
 | --- | --- | --- |
 | CVA6 | `openhwfoundation/cva6` @ `8a90a4833aa0884881d4c53ebf6fddeaff26c24f` (2026-12-05) | A branch head, because it has to be: the newest release is `v5.3.0` (2025-02-03) and `cv32a60x-v6.0.0` (2025-04-23), both older than the `profile_*` targets and the `cook.py` flow. An explicit commit, never the branch name |
-| RTL target | `profile_perf64_axi` | `SuperscalarEn = 1`, 64-bit, 8 scoreboard entries, BTB present. A `bender` target flag in CVA6's own `Bender.yml`, so Bender selects it |
+| RTL target | `profile_perf64_axi` | `SuperscalarEn = 1`, 64-bit, 8 scoreboard entries, BTB present. Named to `cook.py` with `--target`; it is also a Bender target flag in CVA6's own `Bender.yml` |
 | Verilator | **5.050**, via nixpkgs `ca62b9d68eb8` | CVA6 pins exactly this in `verif/regress/install-verilator.sh`. 5.050 lived in nixpkgs between `ca62b9d68eb8` (2026-07-15) and `bf22633f5b22` (2026-09-06); nixos-unstable is now at 5.054 and nixos-25.11 at 5.040, so neither channel reproduces it. Pinned apart from everything else, and bumped only when CVA6 bumps its own |
 | nixpkgs | `nixos-unstable` | the only channel with a recent enough `pkgsCross.riscv64-embedded` GCC (16.2.0) to be a credible baseline, and it carries `bender` 0.32.1 |
 | Baseline GCC | nixpkgs `pkgsCross.riscv64-embedded.buildPackages.gcc`, 16.2.0 | the A/B reference. CVA6's own CI uses a `gcc-15` reference toolchain for the same purpose (`flows/config/compiler.yml`); 16.2.0 is a release branch and closer to what the patch will be reviewed against |

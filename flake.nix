@@ -43,22 +43,20 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           verilator = nixpkgs-verilator.legacyPackages.${system}.verilator;
-          cross = pkgs.pkgsCross.riscv64-embedded;
 
-          # NOT an A/B arm, and it was wrong to call it one. nixpkgs has no bare `riscv-none-elf`
-          # multilib crossSystem -- it offers riscv32/riscv64{,-embedded,-musl} -- so this is
-          # riscv64-none-elf: a different triple, a different default arch and different multilib
-          # behaviour from the compiler CVA6's flow builds. Comparing against it would measure the
-          # triple as well as the patch.
+          # There is deliberately NO nixpkgs cross toolchain here.
           #
-          # Both A/B arms are built from source by scripts/build-toolchain.sh, differing only in
-          # the GCC source. This is kept only as a quick sanity compiler for scratch work, and
-          # nothing in docs/methodology.md may be measured with it.
-          scratchToolchain = [
-            cross.buildPackages.gcc        # 16.2.0, riscv64-none-elf
-            cross.buildPackages.binutils
-            cross.newlib                   # 4.6.0, not CVA6's 4.4.0
-          ];
+          # It was once present, called "the baseline arm of every A/B measurement", and was
+          # wrong twice over. nixpkgs has no bare `riscv-none-elf` multilib crossSystem -- it
+          # offers riscv32/riscv64{,-embedded,-musl} -- so it is a different triple with a
+          # different default arch and different multilib behaviour, and measuring against it
+          # would measure the triple as well as the patch. Then it broke the shell outright:
+          # nixpkgs' newlib 4.6.0 for riscv64-embedded fails to build, so a convenience nothing
+          # should have been using stopped `nix develop` working at all.
+          #
+          # Both A/B arms are built from source by scripts/build-toolchain.sh at CVA6's own
+          # triple and versions, differing only in the GCC source. That is the only toolchain
+          # this project has, which is the point.
 
           # What building GCC from source needs. The patched compiler is NOT built by overriding
           # nixpkgs' gcc: trunk regularly fails the channel's patch set, and a harness that breaks
@@ -71,7 +69,9 @@
             # not to pkgs.gcc -- let-bindings take precedence over `with`, and the result is
             # an infinite recursion rather than an error at the use site.
             pkgs.gcc pkgs.binutils
-            cross.buildPackages.binutils   # the target assembler and linker
+            # No cross binutils here either: scripts/build-toolchain.sh builds riscv-none-elf
+            # binutils itself as stage 1, and GCC finds it through the install prefix. nixpkgs'
+            # is a different triple, so having it on PATH would be at best useless.
           ];
 
           # Spike is not taken from nixpkgs. CVA6 vendors its own at
@@ -105,11 +105,19 @@
           default = pkgs.mkShell {
             # Same reason as gccShell: this shell can build GCC too.
             hardeningDisable = [ "format" "fortify" ];
-            packages = scratchToolchain
-              ++ gccBuildInputs
+            packages = gccBuildInputs
               ++ spikeBuildInputs
+              # No bender. Bender.yml is this repository's pin of record and ci/check-pins.py
+              # holds it equal to docs/pins.md, but nothing here ever RUNS bender: CVA6's own
+              # flow resolves its RTL dependencies through git submodules and patches declared
+              # in flows/repo_config/dependencies.yml (flows/recipes/git_dependencies.py), and
+              # flows/recipes/verilator_testharness_comp.py invokes verilator directly. So the
+              # resolver was provisioned for a step that does not exist.
+              #
+              # nixpkgs' bender 0.32.1 also happens to be broken twice over -- its cargo test
+              # SIGSEGVs, and past that its install phase fails on an empty shell-completion
+              # file -- which is what prompted asking whether it was needed at all.
               ++ (with pkgs; [
-                bender          # 0.32.1 -- the RTL resolver, from here and not per-machine
                 python3
                 git curl
                 help2man        # cook.py's Verilator recipes shell out to it
@@ -117,10 +125,9 @@
               ++ [ verilator ]; # 5.050, from the pinned input above
 
             shellHook = ''
-              echo "gcc-cva6s: verilator $(verilator --version | cut -d' ' -f2), bender $(bender --version | cut -d' ' -f2)"
-              echo "scratch   $(riscv64-none-elf-gcc -dumpversion) (riscv64-none-elf -- NOT an A/B arm)"
+              echo "gcc-cva6s: verilator $(verilator --version | cut -d' ' -f2)"
               echo
-              echo "  bender checkout                 materialise the CVA6 pin"
+              echo "  scripts/build-toolchain.sh      build a toolchain at CVA6's triple"
               echo "  scripts/isa-profile.py          the target's march/mabi and the ISS command"
               echo "  python3 ci/check-pins.py        the gate CI runs"
             '';
