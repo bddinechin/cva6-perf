@@ -74,6 +74,21 @@
             # is a different triple, so having it on PATH would be at best useless.
           ];
 
+          # What cook.py needs to import. requirements.txt lists 21 packages, but only four are
+          # imported at MODULE level anywhere under flows/ -- typer, rich, yaml and plotly -- and
+          # module level is what matters, because cook.py discovers recipes by importing every one
+          # of them (load_commands, via pkgutil.iter_modules). The rest are imported inside
+          # functions by recipes we do not run. A few of those are included anyway, being small
+          # and likely wanted by the recipes we do.
+          #
+          # pyslang is deliberately absent and is NOT packaged in nixpkgs. It is only reached by
+          # rtl_lint, and there only as the text of a PYSLANG_DRIVER template rather than a real
+          # import, so it never executes during discovery.
+          cookPython = pkgs.python3.withPackages (ps: with ps; [
+            typer rich pyyaml plotly            # the module-level four
+            pyelftools pykwalify jsonschema jinja2 packaging tqdm
+          ]);
+
           # Spike is not taken from nixpkgs. CVA6 vendors its own at
           # verif/core-v-verif/vendor/riscv/riscv-isa-sim, and verif/regress/install-spike.sh
           # builds it -- that tree "already captures the desired Spike config". So: its build
@@ -117,8 +132,8 @@
               # nixpkgs' bender 0.32.1 also happens to be broken twice over -- its cargo test
               # SIGSEGVs, and past that its install phase fails on an empty shell-completion
               # file -- which is what prompted asking whether it was needed at all.
+              ++ [ cookPython ]
               ++ (with pkgs; [
-                python3
                 git curl
                 help2man        # cook.py's Verilator recipes shell out to it
               ])
