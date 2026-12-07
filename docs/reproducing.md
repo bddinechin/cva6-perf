@@ -151,6 +151,89 @@ The six option flags are not optional: without `nostartfiles` newlib's `crt0.o` 
 CVA6's `crt.S` on `_start`, and without `mcmodel=medany` the link fails on
 `relocation truncated to fit: R_RISCV_HI20`.
 
+## 6a. On a machine with a Questa One licence
+
+Everything in §1–§6 applies unchanged: the licence adds a second simulator, it does not replace
+the first. `docs/methodology.md` §2 says what Questa is *for* here — a cross-check, four-state
+semantics, and the UVM environment — and that it is **slower**, so Verilator stays the throughput
+instrument. Do not re-measure the benchmark suite on it.
+
+**The flake and the site install coexist.** `nix develop` prepends its own inputs to `PATH` and
+keeps the ambient entries, so a site-installed `vsim` stays visible inside the shell — verified by
+finding `/usr/bin/hostnamectl`, which the flake does not provide, on `PATH` within it. Nothing
+needs to leave the flake, and nothing about Questa belongs *in* it: `docs/pins.md` keeps licensed
+tools out by design.
+
+**Check the one hardcoded path first.** `flows/recipes/questa_testharness_comp.py` requires `vlib`,
+`vlog`, `vopt` and `vsim` on `PATH`, derives `QUESTASIM_HOME` as the *grandparent* of
+`which vsim` — so it assumes `$INSTALL/bin/vsim` — and then expects the UVM sources at
+`$QUESTASIM_HOME/verilog_src/uvm-1.2/src`. Questa One reorganised its install, so check before
+running anything:
+
+```sh
+Q=$(dirname "$(dirname "$(command -v vsim)")")
+echo "$Q"; ls "$Q/verilog_src" 2>/dev/null || echo "no verilog_src -- the recipe will not find UVM"
+```
+
+If `uvm-1.2/src` is absent, that is the first thing to fix, and it is a recipe question rather than
+a repository one. Note the comment in the recipe explaining why it does not call `resolve()`: the
+install is reached through a symlink whose target holds the binaries but not the UVM sources. A
+`realpath` "fix" there would break it.
+
+### Then, in order
+
+**1. Repeat §1's zero check on this machine.** Determinism is a property of the machine and the
+simulator, not of the repository, so the baseline-against-baseline run (`docs/methodology.md` §1)
+has to come out at zero here before any number from here means anything. Run it under Verilator.
+
+**2. The cross-check — the measurement that justifies the licence.** Same ELF, same target, both
+simulators, compare the cycle count:
+
+```sh
+nix develop ~/cva6-perf --command ./cook.py questa-testharness-comp \
+    --target profile_perf64_axi --trace-mode notrace
+nix develop ~/cva6-perf --command ./cook.py questa-testharness-run \
+    -t profile_perf64_axi -n cmb4 --sim-timeout 3600
+~/cva6-perf/scripts/roi-profile.py \
+    $CVA6/build/profile_perf64_axi/simulation/sim_rtl_questa_testharness/cmb4/spike_dasm.log \
+    --elf $CVA6/build/profile_perf64_axi/compile/cmb4/cmb4.elf \
+    --nm ~/cva6-toolchain/install/<prefix>/bin/riscv-none-elf-nm
+```
+
+Reuse the **same compiled ELF** rather than recompiling — a recompile introduces a second variable
+and the point is to isolate the simulator. The expected result is **208,838 ROI cycles**, identical
+to Verilator (`docs/methodology.md` §3a). Identical is the pass. A difference is not a number to
+average: it means one simulator is mis-simulating, and §2's first suspect is Verilator's two-state
+semantics hiding something four-state exposes.
+
+**3. The nine X-checks.** If step 2 agrees, the four-state run has still earned its keep by
+exercising the `$isunknown` assertions that are vacuous under Verilator — `id_stage.sv`,
+`frontend/instr_queue.sv`, `issue_read_operands.sv:1098`. A silent pass is a real result and worth
+recording; an assertion firing is a finding about the core at reset, not about the compiler.
+
+**4. UVM on the forged configurations.** This is the one thing the licence buys that has no
+substitute. `perf64_lp1` and `perf64_wt` (§8) are unverified configurations whose cycle counts
+`docs/microarchitecture.md` §5a already draws conclusions from. Regress them:
+
+```sh
+nix develop ~/cva6-perf --command ./cook.py questa-uvm-comp   -t perf64_wt
+nix develop ~/cva6-perf --command ./cook.py questa-uvm-run    -t perf64_wt
+```
+
+`verif/core-v-verif` is populated by `./cook.py git-dependencies` (§6) and is present in the pinned
+checkout. Start with `perf64_wt`, because changing the cache write policy reaches HPDcache, which
+holds 39 of the pinned RTL's 142 concurrent assertions, and because `CACHE_WT` is the forge whose
+measurement overturned a published explanation in §5a.
+
+### What not to do with it
+
+- **Never make it a CI gate.** Nothing licensed runs in CI, by design (`docs/pins.md`). A gate that
+  only passes on a licensed machine is not a gate.
+- **Never let it be the only source of a published number**, because a reader cannot reproduce it.
+  A Questa figure corroborates a Verilator figure; it does not replace one.
+- **Record the simulator with every number.** §4 treats a Verilator version bump as invalidating a
+  measurement, so a different simulator certainly is.
+
 ## 7. Three traps that make a failure look like a pass
 
 **The console does not work, and a test that prints nothing still passes.**
@@ -179,9 +262,22 @@ nix develop ~/cva6-perf --command ./cook.py hwconfig-forge \
     -f perf64_lp1 -t profile_perf64_axi -p NrLoadPipeRegs=1
 ```
 
-That writes a new target into the checkout — one untracked directory, which `git status` shows, so
-the pin stays identifiable — differing in exactly the named parameter. Elaborate and run it as in
-§6 with `--target perf64_lp1`.
+and, for the write-through variant whose measurement `docs/microarchitecture.md` §5a uses to
+overturn its own first explanation of the two-cycle store:
+
+```sh
+nix develop ~/cva6-perf --command ./cook.py hwconfig-forge \
+    -f perf64_wt -t profile_perf64_axi -p CacheWritePolicy=CACHE_WT
+```
+
+Each writes a new target into the checkout — one untracked directory, which `git status` shows, so
+the pin stays identifiable — differing in exactly the named parameter. Verify that before
+measuring: `diff config/target/profile_perf64_axi/rtl_cfg_pkg.sv config/target/perf64_wt/rtl_cfg_pkg.sv`
+should show the generation stamp and one line. Elaborate and run as in §6 with the new
+`--target`.
+
+These configurations are **not verified**, only measured. §6a step 4 is how that gets fixed on a
+machine with a licence.
 
 ## 9. What is not reproducible from this
 

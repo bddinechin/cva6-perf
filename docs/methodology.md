@@ -141,7 +141,29 @@ or better version of the same measurement**. Its distinct uses, in order of valu
    not a measurement to average.
 2. **Four-state semantics**, for anything touching uninitialised state — which includes the
    register file at reset, and therefore anything an LMS prologue reads before it writes.
-3. Nothing else. It is slower, so it is not the throughput instrument.
+
+   This has a concrete, countable instance rather than only a principle. The pinned RTL carries
+   **142 concurrent assertions**, and **nine of them are `$isunknown` checks** — in `id_stage.sv`,
+   `frontend/instr_queue.sv` and `issue_read_operands.sv`, whose line 1098 reads
+   `assert property (@(posedge clk_i) (branch_valid_q) |-> (!$isunknown(...)))`. Under Verilator
+   that assertion **cannot fail**, because two-state simulation never produces an X to find. Those
+   nine are exactly the ones only a four-state simulator exercises. Note what this is *not*: the
+   other 133 assertions are live under Verilator. Verilator 5.050 compiles concurrent assertions
+   into the model guarded by `assertOn()` without being passed `--assert`, which the recorded flag
+   list does not contain — verified by finding HPDcache's own assertion strings in the generated
+   C++. The recipe also sets neither `--x-assign` nor `--x-initial`, so reset state is whatever
+   Verilator's default makes it.
+3. **The UVM verification environment, which Verilator cannot run at all.**
+   `questa-uvm-{comp,run}` and `uvm-run-testlist` drive `verif/core-v-verif` — populated in the
+   pinned checkout — and the riscv-dv random generator flows. That is correctness rather than
+   performance, and it would be out of scope here but for one thing: **the forged configurations.**
+   `docs/reproducing.md` §8 makes new targets by changing one RTL parameter, and
+   `docs/microarchitecture.md` §5a draws conclusions from two of them. Those configurations are
+   unverified. A benchmark returning the right CRC is weak evidence that a cache write policy
+   change is functional, and `CACHE_WT` reaches HPDcache, which holds 39 of the 142 assertions. If
+   a forged configuration's cycle counts are going to carry an argument, a UVM regression on it is
+   the evidence that it is a working machine and not merely one that completed CoreMark.
+4. Nothing else. It is slower, so it is not the throughput instrument.
 
 Two constraints on it, both standing:
 
