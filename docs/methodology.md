@@ -164,6 +164,43 @@ So: use CSR reads for whole-benchmark numbers, where the bracket is amortised, a
 trace's cycle column** for anything loop-sized. They are not interchangeable and the difference
 grows exactly where the interesting measurements are.
 
+## 3a. First CoreMark, and a negative result — 2026-12-07
+
+`profile_perf64_axi` as pinned (HPDcache, `CACHE_WB`, `NrLoadPipeRegs = 0`), Verilator 5.050,
+`riscv-none-elf` GCC 17.0.0 from `cva6-gcc`, `-O3 -funroll-all-loops`, `ITERATIONS=1`. Cycles are
+CoreMark's own region of interest, taken from the trace between `start_time` and `stop_time`
+rather than from the whole-program total.
+
+| tune | ROI cycles | CoreMark/MHz |
+| --- | --- | --- |
+| `rocket` (the compiler's default, `RISCV_TUNE_STRING_DEFAULT`) | 211,330 | **4.732** |
+| `openhw-cv64a6s` | 212,154 | **4.714** |
+
+`CoreMark/MHz = iterations × 1e6 / ROI cycles`, which is clock-independent — the score the
+benchmark itself prints is fictional here, since `core_portme.c:105` divides by 1e6 with the
+comment *"Pretend we use 1 MHz clock"*, and the console does not work anyway (CVA6 compiles it
+`-DNOPRINT -DHAS_PRINTF=0`).
+
+**The pipeline model is 0.4% slower than the default tune.** The simulator is deterministic, so
+824 cycles on 211k is a real difference in generated code and not noise; the tuned binary is also
+2.5% smaller, so it is producing different, denser code that runs marginally worse.
+
+**The most likely cause is the one measured effect the model omits.** Dependent ALU chains cost
+0.50 cycles per operation on this hardware (`docs/microarchitecture.md` §5a) and the model says
+1.0, because it does not represent the ALU0→ALU1 bypass. A scheduler believing a dependent ALU
+pair costs a full cycle will separate them, spending issue slots on distance the hardware does not
+need — on exactly the dependent integer code CoreMark's list and state kernels contain. That makes
+`docs/gcc-deliverable.md` §4 the largest known defect rather than an open question, and it now has
+a measured size attached.
+
+Secondary candidates, both still **open** in §3: `branch_cost = 3` is a guess and CoreMark is
+branch-heavy; `int_div = 34` is a placeholder.
+
+**This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
+this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
+the same caveat. It is sound for A/B comparison on identical RTL and useless as a published
+figure.
+
 ## 4. What invalidates a measurement
 
 Recorded because each of these has to be its own commit, never folded into a codegen change:
