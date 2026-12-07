@@ -139,6 +139,29 @@
               ])
               ++ [ verilator ]; # 5.050, from the pinned input above
 
+            # Spike's ax_boost macro probes /usr/include/boost, and this host has one. Finding
+            # it adds -I/usr/include to CPPFLAGS, which mixes the host glibc headers with the
+            # Nix libstdc++ and fails as `/usr/include/stdio.h: 'L_tmpnam' was not declared'.
+            # verif/regress/install-spike.sh turns these two variables into --with-boost and
+            # --with-boost-libdir, so setting them here stops the probe. They are set together
+            # from one package on purpose: deriving them separately once produced 1.91.0 headers
+            # against 1.86.0 libraries.
+            BOOST_INSTALL_DIR = "${pkgs.boost.dev}";
+            BOOST_LIBDIR = "${pkgs.boost}/lib";
+
+            # Spike's fesvr links a DPI shim and needs Verilator's svdpi.h and vpi_user.h.
+            # riscv-isa-sim/Makefile.in:78 builds that include path as
+            # -I$(VERILATOR_INSTALL_DIR)/share/verilator/include/vltstd/, which with the variable
+            # unset becomes -I/share/verilator/include/vltstd/ and fails as a missing svdpi.h.
+            # Same variable name install-verilator.sh uses, so this is the intended hook.
+            VERILATOR_INSTALL_DIR = "${verilator}";
+
+            # GCC 16 no longer transitively includes <cstdint>, and the yaml-cpp 0.8.0 vendored
+            # inside Spike uses uint16_t without it. Injected rather than patched, because the
+            # CVA6 checkout is pinned and read-only.
+            CXXFLAGS = "-include cstdint";
+            CFLAGS = "-include stdint.h";
+
             shellHook = ''
               echo "gcc-cva6s: verilator $(verilator --version | cut -d' ' -f2)"
               echo
