@@ -61,9 +61,16 @@ binutils 2.46 and newlib 4.4.0, eight multilibs with `libgcc.a` and `libc.a` for
 *unknown cpu*, which is the gap this repository exists to close, now confirmed by running the
 compiler rather than by reading `riscv-cores.def`.
 
-**Still not run:** any simulator build, any benchmark, any baseline. Every
-simulation command in these documents is read from the pinned recipe sources rather than from a
-transcript, and every document's last section says what in it is unverified.
+**The measurement harness works and has been shown to report zero when there is nothing to
+report.** Verilator 5.050 model of `profile_perf64_axi` built, CVA6's vendored Spike built,
+`hello-world` compiled at the target's own `isa.yml` profile and run on the RTL: **4694 cycles**,
+`*** SUCCESS ***`, with a 5926-line RVFI trace. Two toolchain arms resolving to one compiler give
+a byte-identical loadable image, and three runs of it give 4694 cycles each — `docs/methodology.md`
+§1 has the detail, including why a whole-ELF hash is the wrong invariant.
+
+**Still not measured:** any benchmark beyond hello-world, and any comparison between two
+*different* compilers. `-mtune=openhw-cv64a6s` has never been shown to be faster than
+`-mtune=generic` on anything.
 
 The compiler branch is `bddinechin/gcc` at `cva6-gcc`, cut from trunk at
 `cfbb80afc7be` (`BASE-VER` 17.0.0) and currently identical to it. `flake.nix` does not name it

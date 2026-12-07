@@ -43,6 +43,32 @@ not the pin any more.
 the same compiler on the same target differing by even one cycle means the harness is
 non-deterministic, and every number after that is noise. Do this before the first patch exists.
 
+### Done, 2026-12-07 — and it decomposes into two independent parts
+
+| | |
+| --- | --- |
+| Pin | `openhwfoundation/cva6` @ `8a90a483`, target `profile_perf64_axi` |
+| Compiler | `riscv-none-elf` GCC 17.0.0 from `cva6-gcc` @ `cfbb80afc`, binutils 2.46, newlib 4.4.0 |
+| Simulator | Verilator 5.050, `--trace-mode notrace` |
+| Workload | `hello-world`, `-march=rv64imafdc_zicsr_zifencei_zba_zbb_zbs_zbc_zbkb -mabi=lp64d` from `isa.yml` |
+| **Result** | **4694 cycles**, `*** SUCCESS *** (tohost = 0)` |
+
+**Part 1, compiler determinism.** `cva6s-arm-a` and `cva6s-arm-b` in `$CONFIG_DIR/compiler.yml`
+resolve to the same build, so they must produce the same program. They do — `.text`, `.rodata`,
+`.data`, `.sdata`, `.bss` and the whole loadable image are byte-identical.
+
+**But a whole-ELF hash is not a valid determinism check, and it failed first.** The two ELFs
+differ, in exactly one embedded string: `ccG14CPs.o` against `ccyxUEc0.o`. That is **GCC's random
+temporary object filename**, which reaches `.symtab` as a FILE symbol. Nothing executable differs.
+So the invariant to test is the **loadable image** — `objcopy -O binary` — or the cycle count
+itself; never `md5sum` of the ELF. An A/B that hashes ELFs will report a difference on every
+single comparison, and the difference will be noise that looks like signal.
+
+**Part 2, simulator determinism.** The same binary run three times: 4694, 4694, 4694.
+
+So the harness reports zero difference when there is none, in both halves. Only now does a
+non-zero difference mean something.
+
 ## 2. The three rungs
 
 | Rung | Tool | Answers | Not for |
