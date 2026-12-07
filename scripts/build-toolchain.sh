@@ -47,6 +47,11 @@ BINUTILS_REPO=https://sourceware.org/git/binutils-gdb.git
 NEWLIB_REPO=https://sourceware.org/git/newlib-cygwin.git
 
 ROOT="${TOOLCHAIN_ROOT:-$HOME/cva6-toolchain}"
+# GCC lives in this repository as the `gcc/' submodule, so its pin is a git object rather than a
+# line of prose. binutils and newlib stay as separate clones at the tags above: they are
+# unmodified upstream, a tag already names a commit exactly, and submodules for them would add
+# some 650 MB to every clone of the record for no extra precision.
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC_DIR="${SRC_DIR:-$ROOT/src}"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
 INSTALL_DIR=""
@@ -64,8 +69,8 @@ usage: $(basename "$0") --prefix DIR [options]
   --build DIR    build root  (default: \$BUILD_DIR, else $ROOT/build)
 
 Sources are expected already checked out, as CVA6's get-toolchain.sh leaves them:
+  ./gcc                   the submodule, the tree under test
   \$SRC_DIR/binutils-gdb   at $BINUTILS_COMMIT
-  \$SRC_DIR/gcc            the tree under test
   \$SRC_DIR/newlib         at $NEWLIB_COMMIT
 
 The two arms of an A/B are this same invocation with a different \$SRC_DIR/gcc and --prefix.
@@ -93,6 +98,16 @@ done
 # one compiler, looking exactly like a real comparison. Found by doing it accidentally.
 ARM="$(basename "${INSTALL_DIR%/}")"
 BUILD_DIR="$BUILD_DIR/$ARM"
+
+# GCC comes from the submodule; binutils and newlib from $SRC_DIR.
+gcc_src() {
+    if [ -d "$REPO_DIR/gcc/gcc" ]; then echo "$REPO_DIR/gcc"
+    elif [ -d "$SRC_DIR/gcc/gcc" ]; then echo "$SRC_DIR/gcc"
+    else
+        echo "no GCC source. Run: git submodule update --init --depth 1 gcc" >&2
+        exit 2
+    fi
+}
 
 have() { [ -d "$SRC_DIR/$1" ] || { echo "missing source: $SRC_DIR/$1" >&2; exit 2; }; }
 
@@ -137,14 +152,14 @@ build_binutils() {
 }
 
 gcc_configure() {
-    have gcc
+    GCC_SRC="$(gcc_src)"
     mkdir -p "$BUILD_DIR/gcc"
     cd "$BUILD_DIR/gcc"
     check_prefix
     # CVA6's GCC_CONFIGURE_OPTS, verbatim. Do not add --with-arch/--with-abi (see the header),
     # and do not add --without-headers: the ordering below makes it unnecessary.
     [ -f Makefile ] || CFLAGS="-O2" CXXFLAGS="-O2" \
-        "$SRC_DIR/gcc/configure" \
+        "$GCC_SRC/configure" \
             --prefix="$INSTALL_DIR" --target="$TARGET" \
             --enable-languages=c \
             --disable-libssp --disable-libgomp --disable-libmudflap
@@ -187,7 +202,7 @@ echo "build    $BUILD_DIR"
 echo "prefix   $INSTALL_DIR"
 echo "jobs     $JOBS"
 echo "stages   $STAGES"
-[ -d "$SRC_DIR/gcc" ] && echo "gcc      BASE-VER $(cat "$SRC_DIR/gcc/gcc/BASE-VER" 2>/dev/null), $(git -C "$SRC_DIR/gcc" rev-parse --short HEAD 2>/dev/null || echo 'not a git tree')"
+G="$(gcc_src 2>/dev/null)"; [ -n "$G" ] && echo "gcc      $G: BASE-VER $(cat "$G/gcc/BASE-VER" 2>/dev/null), $(git -C "$G" rev-parse --short HEAD 2>/dev/null || echo 'not a git tree')"
 echo
 
 mkdir -p "$BUILD_DIR" "$INSTALL_DIR"

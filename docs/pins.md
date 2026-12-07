@@ -8,7 +8,7 @@ Three layers, nothing pinning the same thing twice:
 | --- | --- | --- | --- |
 | Nix flake | Verilator, Python, `dtc`, and what building GCC, binutils, newlib and Spike needs | `flake.nix` + `flake.lock` | an input is bumped deliberately and the gates still pass |
 | Bender | CVA6, at an explicit commit — **as a statement, not as a build step** | `Bender.yml` | the pin is raised on purpose, with the reason in the commit message |
-| Fork | the GCC changes | `bddinechin/gcc`, branch `cva6-gcc` | a rebase onto a new upstream base, as its own piece of work |
+| Submodule | the GCC changes, at an exact commit | **`gcc/` in this repository** → `bddinechin/gcc`, branch `cva6-gcc` | a commit in the submodule, then a commit here recording it |
 
 **Bender states the pin; it does not fetch anything.** Corrected 2026-12-07. `Bender.yml` is the
 pin of record and `ci/check-pins.py` holds it equal to this document, but nothing here runs
@@ -20,10 +20,21 @@ nixpkgs' bender 0.32.1 being broken twice over (its `cargo test` SIGSEGVs, and p
 install phase fails on an empty shell-completion file). The CVA6 checkout is a plain clone at the
 recorded commit, read-only, outside this repository.
 
-**GCC is a tool, so Nix pins it — not Bender.** That is the one place this repository's shape is
-not obvious: the thing being developed is a compiler, and the layering rule still puts it with
-the compilers rather than with the RTL. The flake therefore names two GCCs, the baseline and the
-fork, and they differ only in source.
+**GCC is in a submodule, and that submodule *is* the pin.** Changed 2026-12-07, replacing a
+three-repository arrangement that was too complicated for what it bought. A submodule records an
+exact commit, so the GCC pin is now a git object that git itself enforces, rather than a line of
+prose in this document that nothing checked. `ci/check-pins.py` asserts the recorded commit is the
+one named below, using `git ls-tree` so the gate still works on a clone that skipped the
+submodule.
+
+Earlier versions of this document said GCC was pinned by the flake because "GCC is a tool, so Nix
+pins it". That never actually happened — `flake.nix` was never wired to the fork, and the base
+lived only in prose here. The submodule does the job the flake was supposed to do.
+
+**Reading the record does not require downloading a compiler.** `git clone` alone gives the
+documents in about 300 KB; `git submodule update --init --depth 1 gcc` fetches the tree when you
+want to build, which is roughly 1.5 GB and unavoidably so — that figure *is* a depth-1 clone of
+one GCC branch.
 
 ## The pins, as of 2026-12-06
 
@@ -36,6 +47,7 @@ fork, and they differ only in source.
 | Baseline GCC | nixpkgs `pkgsCross.riscv64-embedded.buildPackages.gcc`, 16.2.0 | the A/B reference. CVA6's own CI uses a `gcc-15` reference toolchain for the same purpose (`flows/config/compiler.yml`); 16.2.0 is a release branch and closer to what the patch will be reviewed against |
 | GCC upstream base | `gcc-mirror/gcc` @ `cfbb80afc7be9a447a175cb44ac74cd28ea08d8d`, `BASE-VER` 17.0.0 (2026-12-06) | the base of `cva6-gcc`. The fork's `master` was fast-forwarded to it from upstream — a fast-forward, so the fork's history carries no merge — and the branch was cut from there. **Trunk, not `lvx-gcc`**: see "Why `cva6-gcc` is cut from trunk" below |
 | Target triple | **`riscv-none-elf`** | CVA6's `util/toolchain-builder/config/global.sh` sets `--target=riscv-none-elf`, and `flows/config/compiler.yml` agrees (`TARGET_TOOLCHAIN: "riscv-none-elf"`). **Not `riscv64-none-elf`**: `config.gcc` maps `riscv-*` to xlen=32, so this is a *multilib* toolchain defaulting to rv32 with the rv64 multilibs reached by `-march`. An earlier version of `scripts/` used `riscv64-none-elf` and baked `--with-arch` in, which was wrong on both counts |
+| GCC | `gcc/` submodule at the commit `git ls-tree HEAD gcc` reports — `bb9121d4f511f6d527007fe7f0c52df649a4d231` as of 2026-12-07, on `cva6-gcc` | The pin is the submodule. binutils and newlib are *not* submodules: they are unmodified upstream, a tag already names a commit exactly, and submodules for them would add some 650 MB to every clone for no extra precision |
 | binutils | **`binutils-2_46`**, deviating from CVA6's `binutils-2_41` | A deliberate correction, not a preference: CVA6's `gcc-master-baremetal.sh` pairs `GCC_COMMIT=master` with `binutils-2_41` (2023), and **that pairing cannot build**. GCC 17 emits `zca`/`zcd`/`zcf` in its `.attribute arch` string — the Zc\* extensions implied by `c` — and 2.41's assembler rejects them: `Error: unknown prefixed ISA extension 'zca'`, on every compilation. `bfd/elfxx-riscv.c` has no `zca` entry before 2.46. See "Two defects in CVA6's toolchain builder" below |
 | newlib | `newlib-4.4.0` | `util/toolchain-builder/config/gcc-master-baremetal.sh` |
 | GCC configure options | `--target=riscv-none-elf --enable-languages=c --disable-libssp --disable-libgomp --disable-libmudflap`, `CFLAGS=-O2` | `global.sh`'s `GCC_CONFIGURE_OPTS`, verbatim. **No `--with-arch`/`--with-abi`** — the arch comes from the target's `isa.yml` at compile time (`scripts/isa-profile.py`), not from the compiler's default, or the multilib is defeated |

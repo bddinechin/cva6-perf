@@ -11,11 +11,17 @@ conspicuous absences, and each is a decision. This document is the reasons.
 
 | | Holds | Does not hold |
 | --- | --- | --- |
-| This repository, `bddinechin/gcc-cva6s` | the record, the pins, the harness, the gates | RTL, GCC source, benchmark logs |
-| `bddinechin/gcc`, branch `cva6-gcc` | the GCC changes, on a recorded upstream base | anything CVA6-specific that is not compiler source |
+| This repository, `bddinechin/gcc-cva6s` | the record, the pins, the harness, the gates, **and the GCC changes as the `gcc/` submodule** | RTL, benchmark logs |
+| `bddinechin/gcc`, branch `cva6-gcc` | the GCC changes — reached *through* the submodule, not cloned separately | anything CVA6-specific that is not compiler source |
 | `openhwfoundation/cva6`, pinned commit | the RTL, the ISA profile, the simulation flow, the cycle model | — |
 
-Three repositories, each answering one question: *what did we decide and why*, *what did we
+**Simplified 2026-12-07 to one repository plus one submodule.** It was three repositories and two
+loose clones, which was more structure than the work justified: the GCC base lived in prose that
+nothing enforced, and reproducing the setup meant four separate clones. Now `git clone` gives the
+record, `git submodule update --init --depth 1 gcc` gives the compiler, and the pin is a git object
+rather than a sentence.
+
+Three repositories still, each answering one question: *what did we decide and why*, *what did we
 change in the compiler*, *what are we compiling for*.
 
 ## 2. Three layers of pinning, and nothing pinned twice
@@ -36,8 +42,13 @@ systems with opinions about the same kind of object, which is how the two stop a
 
 Standing answers to things that have been proposed and will be again:
 
-- **A submodule for CVA6** — no. Two pinning systems with separate opinions, and Bender is what
-  CVA6 already describes itself with.
+- **A submodule for the GCC changes** — **yes, since 2026-12-07.** This reverses nothing below:
+  the answers here are about *upstream RTL* and about *splitting our own project*, and neither
+  describes a submodule holding the one thing we modify. What makes it work is that a submodule
+  records an exact commit, so for our own fork it replaces a prose pin with an enforced one —
+  whereas for CVA6 it would compete with Bender for the same job.
+- **A submodule for CVA6** — still no, and for that reason. Two pinning systems with separate
+  opinions, and Bender is what CVA6 already describes itself with.
 - **Vendoring a copy of CVA6** — no. A copy has no upstream commit, so it defeats the pin, and it
   is how a local modification stops being visible as one.
 - **Nix pinning the RTL as well as the tools** — no. It would work, and it would put the same

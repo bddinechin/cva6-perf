@@ -11,14 +11,23 @@ an hour of wall time, most of it the two compilers.
 | What | Where | At |
 | --- | --- | --- |
 | This repository | `github.com/bddinechin/gcc-cva6s` | `main` |
+| GCC under test | the **`gcc/` submodule** of this repository | the commit it records, on `cva6-gcc` |
 | CVA6 RTL and flow | `github.com/openhwfoundation/cva6` | the commit in `docs/pins.md`, **not** a branch |
-| GCC under test | `github.com/bddinechin/gcc` | branch `cva6-gcc` |
 | binutils | `sourceware.org/git/binutils-gdb.git` | tag `binutils-2_46` |
 | newlib | `sourceware.org/git/newlib-cygwin.git` | tag `newlib-4.4.0` |
 
+GCC is not cloned separately: it is a submodule, so its pin is a git object that
+`ci/check-pins.py` holds equal to `docs/pins.md`. Fetching it is a separate step on purpose —
+**reading the record should not require downloading a compiler.**
+
 ```sh
 # Layout assumed below; any paths work, these are what the examples use.
+# About 300 KB: the documents, the scripts, the pins.
 git clone git@github.com:bddinechin/gcc-cva6s.git ~/gcc-cva6s
+
+# The compiler, when you want to build it. Roughly 1.5 GB, and unavoidably so --
+# that figure IS a depth-1 clone of one GCC branch.
+git -C ~/gcc-cva6s submodule update --init --depth 1 gcc
 
 mkdir -p ~/cva6-rtl && cd ~/cva6-rtl
 git clone --filter=blob:none https://github.com/openhwfoundation/cva6.git cva6
@@ -26,7 +35,6 @@ cd cva6 && git checkout <the commit in docs/pins.md>
 git submodule update --init --recursive        # see the trap below
 
 mkdir -p ~/cva6-toolchain/src && cd ~/cva6-toolchain/src
-git clone --depth 1 --branch cva6-gcc        git@github.com:bddinechin/gcc.git           gcc
 git clone --depth 1 --branch binutils-2_46   https://sourceware.org/git/binutils-gdb.git binutils-gdb
 git clone --depth 1 --branch newlib-4.4.0    https://sourceware.org/git/newlib-cygwin.git newlib
 ```

@@ -91,6 +91,33 @@ def check_flake_inputs(flake, lock, pins):
                      f"which docs/pins.md does not mention")
 
 
+def check_gcc_submodule(pins):
+    """The GCC pin is a git object now, not a line of prose: the `gcc/' submodule records an
+    exact commit. Assert the document names the same one, so the two cannot drift -- which is
+    the thing the prose-only version could not do."""
+    gm = ROOT / ".gitmodules"
+    if not gm.is_file():
+        fail(".gitmodules is missing; the gcc submodule is how the GCC pin is recorded")
+        return
+    text = gm.read_text()
+    if "path = gcc" not in text:
+        fail(".gitmodules declares no `gcc' submodule")
+    if "branch = cva6-gcc" not in text:
+        fail(".gitmodules does not set the gcc submodule's branch to cva6-gcc")
+
+    # `git ls-tree` gives the commit the superproject records, without needing the submodule
+    # checked out -- so this gate still works on a clone that skipped it.
+    import subprocess
+    out = subprocess.run(["git", "ls-tree", "HEAD", "gcc"], cwd=ROOT,
+                         capture_output=True, text=True).stdout.split()
+    if len(out) < 3 or out[1] != "commit":
+        fail("git ls-tree does not show `gcc' as a recorded submodule commit")
+        return
+    rev = out[2]
+    if rev not in pins and rev[:12] not in pins:
+        fail(f"the gcc submodule records {rev[:12]}, which docs/pins.md does not mention")
+
+
 def check_gcc_base(pins):
     """The fork's upstream base has to be a commit, not 'trunk'."""
     section = re.search(r"GCC upstream base[^\n]*", pins)
@@ -122,6 +149,7 @@ def main():
         check_cva6_pin(bender, pins)
     if flake and lock:
         check_flake_inputs(flake, lock, pins)
+    check_gcc_submodule(pins)
     check_gcc_base(pins)
     check_target_agreement(pins)
 

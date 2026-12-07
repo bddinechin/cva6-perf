@@ -1,0 +1,5 @@
+[submodule "gcc"]
+	path = gcc
+	url = git@github.com:bddinechin/gcc.git
+	branch = cva6-gcc
+	shallow = true
