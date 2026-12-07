@@ -228,6 +228,60 @@ there the slot goes empty: a stall manufactured by a cost error rather than by t
 rate of the four, so an inappropriate DFA costs real cycles on this core. The model is not failing
 because pipeline descriptions do not matter here.
 
+### With the ALU0→ALU1 bypass modelled — the sign flips, and two kernels still lose
+
+`(define_bypass 0 "cv64a6s_alu_op" "cv64a6s_alu_op")` added to `openhw-cv64a6s.md`, which is
+option 1 of `docs/gcc-deliverable.md` §4 — the optimistic form, letting the scheduler believe
+*every* dependent ALU pair co-issues. `cpop` carries its own reservation, so it is structurally out
+of reach of the bypass and no guard function is needed. Both arms recompiled and rerun with the
+same compiler build, so the `generic` column is a control rather than a carried-over number.
+
+| tune | ROI cycles | CM/MHz | insns | dual-issue | occupied | idle |
+| --- | --- | --- | --- | --- | --- | --- |
+| `generic` (control, rebuilt) | 211,330 | 4.732 | 255,874 | 85,680 (50.3%) | 170,194 | 41,137 |
+| `openhw-cv64a6s`, no bypass | 212,146 | 4.714 | 256,191 | 92,505 (56.5%) | 163,686 | 48,460 |
+| `openhw-cv64a6s` **+ bypass** | **211,018** | **4.739** | 256,203 | **92,763 (56.8%)** | 163,440 | 47,578 |
+
+**The control reproduced exactly.** `generic` came back at 211,330 cycles, 255,874 instructions and
+85,680 dual-issue cycles — identical to the earlier run on the earlier compiler. Restructuring
+`riscv_tune_param` changed no code generation outside the new tunes, and the simulator is
+deterministic, which is what makes the 1,128-cycle difference below readable.
+
+**The bypass is worth 1,128 cycles and flips the sign.** `openhw-cv64a6s` is now 312 cycles
+*faster* than the default tune rather than 824 slower: 4.739 against 4.732, +0.15%. It bought 882
+of those cycles back as idle time and the rest as co-issue.
+
+**It is not the whole defect.** Idle cycles are still 47,578 against `generic`'s 41,137 — **+6,441**
+— so the tuned schedule continues to stall far more than the one-wide schedule and only wins
+because it co-issues 6.5 points more often. §4's bypass was one latency error, not the latency
+error.
+
+**Where the remaining stalls are.** Stall cycles attributed to the symbol of the commit that ends
+each gap, both arms, ROI only:
+
+| symbol | share of ROI | stalls, tuned | stalls, `generic` | Δ stalls | Δ occupied | net |
+| --- | --- | --- | --- | --- | --- | --- |
+| `matrix_test` | 37.2% | 6,882 | 6,533 | +349 | +110 | **+459** |
+| `core_bench_list` | 26.9% | 9,872 | 6,012 | +3,860 | −5,365 | −1,505 |
+| `core_state_transition` | 24.9% | 22,105 | 19,366 | +2,739 | −1,523 | **+1,216** |
+| `core_bench_state` | 4.4% | 4,554 | 5,482 | −928 | +438 | −490 |
+| `core_list_mergesort` | 3.4% | 2,604 | 2,360 | +244 | −615 | −371 |
+
+Two kernels are *losses*, and they are not the ones the bypass addresses:
+
+- **`core_state_transition` costs +1,216 cycles.** It is `for (; *str && state != CORE_INVALID;
+  str++)` around a switch — branch-dense, with data-dependent control flow. Pairing gains 1,523
+  occupied cycles there and stalls give back 2,739. `branch_cost = 3` is still a guess
+  (`docs/gcc-deliverable.md` §3) and this is the kernel that would expose it.
+- **`matrix_test` costs +459 cycles and gains nothing from pairing** (+110 occupied). Its inner
+  loop is the unrolled MAC of `matrix_mul_matrix_bitextract`, two `mul` per step into an
+  accumulation chain. Every integer multiply and divide latency in the model is still
+  **PROVISIONAL**. A benchmark where 37% of the work is multiply-bound and co-issue gains nothing
+  is pointing at those numbers.
+
+So the next two measurements are `mul`/`div` latency and the taken-branch penalty, by the same
+micro-benchmark route as §5a of `docs/microarchitecture.md`, not another model guess.
+
 **This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
 this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
 the same caveat. It is sound for A/B comparison on identical RTL and useless as a published
