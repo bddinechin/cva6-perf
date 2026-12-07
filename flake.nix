@@ -156,11 +156,14 @@
             # Same variable name install-verilator.sh uses, so this is the intended hook.
             VERILATOR_INSTALL_DIR = "${verilator}";
 
-            # GCC 16 no longer transitively includes <cstdint>, and the yaml-cpp 0.8.0 vendored
-            # inside Spike uses uint16_t without it. Injected rather than patched, because the
-            # CVA6 checkout is pinned and read-only.
-            CXXFLAGS = "-include cstdint";
-            CFLAGS = "-include stdint.h";
+            # NO global CXXFLAGS/CFLAGS here, deliberately. The cstdint injection that Spike's
+            # vendored yaml-cpp needs lived here briefly and broke a different build entirely:
+            # Verilator compiles its model against a precompiled header, and an extra -include
+            # ahead of it made the PCH unusable -- "fatal error:
+            # Variane_testharness__pch.h.fast: No such file or directory", which looks nothing
+            # like its cause. A shell-wide CXXFLAGS contaminates every C++ build in the shell,
+            # which is the same fault as the -I/usr/include it was added to fix. Build-specific
+            # flags belong to the build: scripts/build-spike.sh carries that one.
 
             shellHook = ''
               echo "gcc-cva6s: verilator $(verilator --version | cut -d' ' -f2)"
