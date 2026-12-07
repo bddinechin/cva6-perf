@@ -177,6 +177,35 @@ anything read so far and must not be guessed into the first patch.
 Two-thirds of the table is open. That is the honest state before any measurement, and it is why
 `docs/methodology.md` comes before any of these values get written down.
 
+## 3a. Three tunes, one pipeline model
+
+Added 2026-12-07, in `cva6-gcc`. Load-to-use latency on CVA6 is a per-target RTL parameter rather
+than a microarchitectural property (`docs/microarchitecture.md` §5a), so one tune cannot serve
+every superscalar configuration:
+
+```
+RISCV_TUNE("openhw-cv64a6s",     openhw_cv64a6s, openhw_cv64a6s_tune_info)      /* NrLoadPipeRegs 0, latency 2 */
+RISCV_TUNE("openhw-cv64a6s-lp1", openhw_cv64a6s, openhw_cv64a6s_lp1_tune_info)  /* 1, latency 3 */
+RISCV_TUNE("openhw-cv64a6s-lp2", openhw_cv64a6s, openhw_cv64a6s_lp2_tune_info)  /* 2, latency 4 */
+```
+
+All three share **one** pipeline model, as `sifive-p550` and `sifive-p870-d` share `sifive_p600`'s.
+They differ in a single new `riscv_tune_param` field, `load_latency`, which the existing
+`TARGET_SCHED_ADJUST_COST` hook applies as a correction against
+`OPENHW_CV64A6S_DFA_LOAD_LATENCY` — a constant defined beside the tune parameters so the `.md` and
+the cost model cannot drift apart. Only true data dependences are adjusted; an anti- or
+output-dependence on a load does not wait for its data.
+
+The variants are derived from the base by a `constexpr` copy-and-override rather than written out,
+because nine fields between `memory_cost` and `load_latency` take upstream's defaults — listing
+them would duplicate those defaults and diverge silently when one changes.
+
+**What this approach cannot do, and it is worth knowing before relying on it.** Store occupancy
+lives in the `.md` reservation, which `genautomata` fixes at build time; no runtime hook lengthens
+a unit reservation. A configuration with `NrStorePipeRegs != 0` therefore needs its own
+reservations and a second microarchitecture enum value, sharing the rest through a multi-valued
+`eq_attr`. Latency is correctable after the fact; occupancy is not.
+
 ## 4. The hard part: the ALU bypass is an ordering property
 
 `define_bypass` expresses "a result from insn A reaches insn B in N cycles". The CVA6S ALU bypass

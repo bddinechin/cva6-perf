@@ -273,6 +273,78 @@ GCC knob it constrains. `docs/gcc-deliverable.md` turns this into the actual edi
 | BTB 32, BHT 256 × 4-bit | what `branch_cost` has to represent |
 | `NrScoreboardEntries = 8`, `MaxOutstandingStores = 7` | the window the scheduler is filling |
 
+## 5a. Measured on the RTL, 2026-12-07
+
+`micro/latency.c` run on a Verilator 5.050 model, read out of the RVFI trace by
+`scripts/trace-latency.py` rather than printed (the harness console cannot be used — see
+`docs/reproducing.md` §7). Each figure is net of a loop overhead derived from the ALU test rather
+than assumed. 20 iterations, 4 KiB working set warmed first, so loads are **hits**.
+
+| cycles per operation | `CACHE_WB` (the pin) | `CACHE_WT` | WB + `NrLoadPipeRegs=1` |
+| --- | --- | --- | --- |
+| dependent load (load-to-use) | **1.91** | 1.91 | **2.91** |
+| independent loads (throughput) | **0.93** | 0.93 | 0.93 |
+| dependent `addi` chain | **0.50** | 0.50 | 0.50 |
+| independent `addi` chain | 0.53 | 0.53 | 0.53 |
+| load then dependent use | 1.00 | 1.00 | 1.48 |
+| stores | **1.81** | **2.67** | 1.81 |
+| whole benchmark (cycles) | 3947 | 4284 | 4595 |
+
+**Load-to-use latency is 2.** §4 previously had no figure and `openhw-cv64a6s.md` guessed 3.
+
+**The ALU0→ALU1 bypass fires, and it is worth a factor of two.** A *dependent* `addi` chain costs
+0.50 cycles per operation — the same as an independent one at 0.53 — with 180 of 183 occupied
+cycles retiring two instructions. Dependence between adjacent ALU operations is free. The
+pipeline model does not represent this, so GCC costs such a chain at 1.0; `docs/gcc-deliverable.md`
+§4 is therefore worth a factor of two on dependent integer code rather than a tidiness question.
+
+**One load return-path register costs exactly one cycle of load-to-use latency and nothing else.**
+`NrLoadPipeRegs` adds registers to that path, "to trade-off IPC vs. cycle time"
+(`core/load_store_unit.sv:536-538`). Forging one in moved the dependent chain 1.91 → 2.91 and left
+throughput, both ALU rates and stores unchanged to two decimals. A technique that responds by
+exactly the right amount to a known one-cycle perturbation is measuring what it claims to.
+
+**Stores cost about two cycles, and the write buffer is not why.** This was first explained here as
+write-buffer throttling (`cbufEntries = 7` under write-back). **That was wrong, and `CACHE_WT`
+disproved it**: removing the write-back path made stores *worse*, 1.81 → 2.67, so the buffer is
+mitigating the cost rather than causing it. The residual is structural, and matches HPDcache's own
+description of the `lowLatency` option CVA6 sets unconditionally — *"Enable fast loads. Perform
+loads in 1 cycle at the cost of structural hazard for stores"*
+(`hpdcache_pkg.sv`, set at `cva6_hpdcache_subsystem.sv:209` and `:366`). The two-cycle store is
+the price of the fast load, deliberately.
+
+### The configuration risk, and what it costs
+
+**Load-to-use latency is a per-target RTL parameter, not a property of CVA6S.** The superscalar
+targets disagree: `profile_perf64_axi` and `cv32a65x` use `NrLoadPipeRegs = 0`,
+**`summit_dammastock` uses 2**. If production silicon adds registers for timing closure, a
+compiler tuned for 2 will stall on every dependent load-use pair it could have scheduled around.
+
+What that costs, from the measurement: **+1 cycle of latency per register, and nothing else.** The
+effect on real code is entirely a function of how often a load's result is needed immediately and
+cannot be hidden. The bounds from this benchmark are **0% for load-latency-insensitive code and
+about +52% for pure pointer chasing**; the +16.4% whole-benchmark figure is the weighted average of
+a mix chosen to expose latency and is *not* a prediction for real code. What is bought in exchange
+is frequency, which simulation cannot measure — whether a cycle of load latency pays for the clock
+it enables is a synthesis question.
+
+`docs/gcc-deliverable.md` §3a records how the compiler side is parameterised for this.
+
+### Two HPDcache options CVA6 does not expose
+
+- **Replacement policy.** HPDcache offers `HPDCACHE_VICTIM_RANDOM` and `HPDCACHE_VICTIM_PLRU`
+  (`hpdcache_pkg.sv:29-32`, a one-bit enum). CVA6 **hardcodes RANDOM** at
+  `cva6_hpdcache_subsystem.sv:185` and `:329`, reachable from no target parameter, so
+  `hwconfig-forge` cannot change it. Pseudo-random replacement makes miss behaviour on a
+  near-capacity working set worse and noisier than an LRU model predicts, which matters before
+  quoting any benchmark whose working set approaches 32 KiB. Exposing it as a parameter is a
+  one-line CVA6 change worth proposing.
+- **`lowLatency`.** Also hardcoded to 1, and per the measurement above it is what the two-cycle
+  store buys.
+
+Write policy, by contrast, *is* a target parameter: `CacheWritePolicy` drives HPDcache's `wtEn`
+and `wbEn` at `cva6_hpdcache_subsystem.sv:360-365`, and `CACHE_WT_WB` enables both.
+
 ## 6. Not yet read out
 
 - **cvfpu latencies** at rev `3eb6afe` for this configuration — needed for `fp_add`, `fp_mul`,
