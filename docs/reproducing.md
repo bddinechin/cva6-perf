@@ -267,7 +267,19 @@ overturn its own first explanation of the two-cycle store:
 
 ```sh
 nix develop ~/cva6-perf --command ./cook.py hwconfig-forge \
-    -f perf64_wt -t profile_perf64_axi -p CacheWritePolicy=CACHE_WT
+    -f perf64_wt -t profile_perf64_axi -p CacheWritePolicy=config_pkg::CACHE_WT
+```
+
+**The value is substituted literally, so an enum needs its package qualifier.** Written as
+`-p CacheWritePolicy=CACHE_WT` the forge emits a bare `CACHE_WT`, and the generated
+`cva6_config_pkg` has no `import config_pkg::*` — every other enum field in it is explicitly
+qualified — so elaboration fails some minutes later with an unresolved name. An integer parameter
+such as `NrLoadPipeRegs=1` has no such problem. Multiple `-p` flags combine:
+
+```sh
+nix develop ~/cva6-perf --command ./cook.py hwconfig-forge \
+    -f perf64_wt_lp1 -t profile_perf64_axi \
+    -p CacheWritePolicy=config_pkg::CACHE_WT -p NrLoadPipeRegs=1
 ```
 
 Each writes a new target into the checkout — one untracked directory, which `git status` shows, so

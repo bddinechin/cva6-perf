@@ -270,9 +270,20 @@ They differ in a single new `riscv_tune_param` field, `load_latency`, which the 
 the cost model cannot drift apart. Only true data dependences are adjusted; an anti- or
 output-dependence on a load does not wait for its data.
 
-The variants are derived from the base by a `constexpr` copy-and-override rather than written out,
-because nine fields between `memory_cost` and `load_latency` take upstream's defaults — listing
-them would duplicate those defaults and diverge silently when one changes.
+The variants are written out as **full positional initialisers**, as every other tune in the
+backend is. A `constexpr` copy-and-override was tried first and removed: it saved 48 lines of
+duplicated defaults and cost a construct no reviewer of this file would expect to meet. Moving
+`load_latency` to sit beside `memory_cost` meant adding one positional entry to all 24 existing
+initialisers, which is mechanical and reviewable in a way the helper was not.
+
+**Open, and newly so: whether the base tune's `load_latency = 0` is right.**
+`docs/methodology.md` §3a measures `-mtune=openhw-cv64a6s-lp1`, which claims a 3-cycle load, as
+**1,740 cycles faster than the base tune on the pinned RTL, where the load really does take two**
+— 4.829 CM/MHz against 4.788. Over-stating the latency makes the scheduler hoist loads further
+from their uses, and the stalls avoided outweigh the co-issue given up. So the accurate latency is
+not necessarily the latency that schedules best, and `0` here — meaning "take the DFA's 2" — is a
+question rather than a default. It is one benchmark, which is not enough to change a shipped tune;
+Embench is the instrument that would settle it.
 
 **What this approach cannot do, and it is worth knowing before relying on it.** Store occupancy
 lives in the `.md` reservation, which `genautomata` fixes at build time; no runtime hook lengthens

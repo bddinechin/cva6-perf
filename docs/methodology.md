@@ -419,6 +419,87 @@ pipelines written a day apart disagreed about which. No conclusion here turns on
 but a document that quotes two conventions cannot be checked, so the tool is now the only source
 and the tables were renumbered to it.
 
+### The write-through plus load-register configuration — 2026-12-09
+
+Requested by the `cva6-multi` project, whose D9 of 2026-12-09 pins CVA6S with HPDcache in
+write-through and one register in the load return path: write-through because HPDcache 6.1.0
+restricts uncorrectable-ECC recovery to that policy, and the load-pipe register for frequency.
+Neither is in the 4.788 figure above, so that figure does not describe the configuration the chip
+would be built from.
+
+Four RTL targets forged as `docs/reproducing.md` §8, a 2×2 in the two parameters. **The compiled
+ELF is reused across targets rather than recompiled** — the compile directory is copied and the
+image `cmp`-ed before each run — so the RTL is the only variable.
+
+| `CacheWritePolicy` | `NrLoadPipeRegs` | target | ROI cycles | Δ vs pin | CM/MHz |
+| --- | --- | --- | --- | --- | --- |
+| `CACHE_WB` | 0 | `profile_perf64_axi` | 208,838 | — | 4.788 |
+| `CACHE_WT` | 0 | `perf64_wt` | 208,847 | **+9** | 4.788 |
+| `CACHE_WB` | 1 | `perf64_lp1` | 243,292 | +34,454 | 4.110 |
+| `CACHE_WT` | 1 | `perf64_wt_lp1` | 243,308 | +34,470 | 4.110 |
+
+**The two changes are additive to within 7 cycles.** 9 + 34,454 = 34,463 against 34,470 measured.
+Write-through does not hide the load register and the load register does not hide write-through, so
+they can be reasoned about separately.
+
+**Write-through costs 9 cycles on CoreMark, and the micro-benchmark badly over-predicted it.**
+Occupied cycles (167,197) and dual-issue count (91,809) are *bit-identical* to the pin; only idle
+moved. §5a of `docs/microarchitecture.md` has stores at 1.81 → 2.67 cycles and the whole
+micro-benchmark at 3947 → 4284, which reads as +8.5% — but that benchmark contains a dedicated
+back-to-back store stream, and CoreMark's stores are interleaved with work the single LSU has spare
+slots for. §5a already carries this caveat for the *load* figure — "not a prediction for real
+code" — and it applies to the store figure for exactly the same reason. **This is a statement about
+CoreMark, not about write-through**: a store-saturating workload would pay the full price.
+
+**The extra load cycle is not absorbed at all.** Of its +32,801 cycles, +32,801 is idle and only
++1,669 is occupied. Per symbol, against the pin:
+
+| symbol | pin | `perf64_lp1` | Δ |
+| --- | --- | --- | --- |
+| `core_bench_list` | 9,811 | 28,549 | **+18,738** |
+| `core_state_transition` | 17,067 | 23,310 | +6,243 |
+| `matrix_test` | 5,947 | 11,278 | +5,331 |
+
+57% of it lands in one kernel, and the mechanism is visible in the disassembly: `core_bench_list`'s
+hot loop is `ld a5,0(a5); beqz; ld a4,8(a5); ld a3,8(sp); lh t0,2(a4); bne` — three dependent loads,
+so one cycle of load-to-use costs three per iteration. About 5,686 iterations × 3 ≈ 17,000 against
++18,738 measured.
+
+### The pessimistic load latency wins even where it is wrong
+
+`-mtune=openhw-cv64a6s-lp1` carries `load_latency = 3` for exactly this RTL (§3a of
+`docs/gcc-deliverable.md`). Measured on both:
+
+| RTL | `openhw-cv64a6s` | `openhw-cv64a6s-lp1` | `generic` |
+| --- | --- | --- | --- |
+| pin, load-to-use **2** | 4.788 | **4.829** | 4.732 |
+| `perf64_wt_lp1`, load-to-use **3** | 4.110 | **4.162** | 4.096 |
+
+On the load-register RTL the matching tune recovers **3,008 cycles, 1.24%**, which is the expected
+result and the right thing to ship there.
+
+**The unexpected result is the first row.** On the pinned RTL, where loads really do take two
+cycles, the tune that *wrongly* believes they take three is **1,740 cycles faster** — 4.829 against
+4.788. Idle falls 41,641 → 36,187 while occupied rises 167,197 → 170,911 and co-issue falls
+91,809 → 88,087. Over-stating the latency makes the scheduler hoist loads further from their uses;
+the stalls it avoids are worth more than the co-issue it gives up.
+
+So **an accurate latency is not the same thing as the latency that schedules best**, and
+`openhw_cv64a6s_tune_info`'s `load_latency = 0` — meaning "take the DFA's 2" — is now a question
+rather than a default. `docs/gcc-deliverable.md` §3 records it as open. One benchmark is not enough
+to change it, and Embench is the next instrument (§2).
+
+### What it means for the requirement it was asked for
+
+`cva6-multi`'s REQ-L0-03 asks 6000–7000 CoreMark at 1.2 GHz, i.e. 5.00–5.83 CM/MHz. With the best
+available tune the new configuration gives **4.162 CM/MHz, so 4,994 CoreMark at 1.2 GHz** — 17% under
+the floor, against 4% under at the old configuration's best of 4.829.
+
+The load register was taken for frequency, so the figure that decides it is a ratio, not a
+difference: **it must buy at least 16.0% frequency** (4.829 ÷ 4.162) to break even on CoreMark.
+Below that it is a net loss at the requirement level. Whether it does is a synthesis question and
+nothing here can answer it.
+
 **This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
 this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
 the same caveat. It is sound for A/B comparison on identical RTL and useless as a published
