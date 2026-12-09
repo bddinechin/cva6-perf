@@ -313,6 +313,70 @@ loads in 1 cycle at the cost of structural hazard for stores"*
 (`hpdcache_pkg.sv`, set at `cva6_hpdcache_subsystem.sv:209` and `:366`). The two-cycle store is
 the price of the fast load, deliberately.
 
+### Multiply, divide and branches, measured — 2026-12-09
+
+`micro/muldivbr.c`, same method as above: `-O2`, numbers read from the RVFI trace by
+`scripts/trace-latency.py`, differences taken against a control that shares the loop so the
+overhead cancels. These replace the three figures `openhw-cv64a6s.md` still marked
+`PROVISIONAL`.
+
+**The multiplier is latency 2 and pipelined, and both halves of that needed separate tests.**
+
+| | cycles per op |
+| --- | --- |
+| dependent `mul` chain | **1.96** |
+| independent `mul` stream | **1.11** |
+| dependent `mulh` chain | 1.96 |
+
+A dependent chain gives the latency and an independent stream gives the throughput; only the
+second distinguishes "one register stage" from "pipelined", and `core/mult.sv`'s description of
+itself as "just a dumb pipelined multiplier" is accurate on both counts. `mulh` takes the same
+path as `mul`.
+
+**Division costs one cycle per quotient bit, and is therefore not one number.** `core/serdiv.sv`
+is iterative with `cnt_d = (load_en) ? div_shift : cnt_q - 1` (line 165), and `div_shift` comes
+from the difference in leading zeros between the operands — so the cost tracks the *quotient's*
+bit length, not the operand width.
+
+| quotient bits | 0 | 8 | 29 | 63 |
+| --- | --- | --- | --- | --- |
+| cycles per divide | ~2.7 | **7.9** | **28.9** | **62.9** |
+
+Linear across the whole range, on a base of about 2.7, so **3 to 66 cycles end to end**. Divide
+by zero is short-circuited and costs the base. Independent divides cost the same as dependent
+ones, so the divider has no overlap at all and throughput equals latency — one serial unit, as
+`div_ready_i = mul_valid ? 0 : 1` implies.
+
+This is good news for real code and bad news for the model. Ordinary program divisions have small
+quotients and so are far cheaper than the worst case; but a `define_insn_reservation` must name one
+occupancy, `genautomata` fixes it at build time, and no hook varies it per operand. 34 is kept
+because it is the cost of a 31-bit quotient, which is what 32-bit integer division produces.
+
+**A mispredicted branch costs about 6 cycles.** The same instruction sequence over a constant
+array and over a random one, so the difference is the pipeline flush and nothing else:
+
+| | cycles/iteration | instructions/iteration |
+| --- | --- | --- |
+| predictable branch | 5.505 | 7.00 |
+| unpredictable branch | **8.095** | 6.50 |
+| branchless equivalent | **5.006** | 9.00 |
+
+The random arm executes **2,056 fewer** instructions and takes **10,607 more cycles** over about
+2,048 mispredicts, which puts the penalty at **5.7 to 6.2 cycles** depending on what one charges
+for the taken jump the predictable arm executes and the random arm half-skips. Six cycles is the
+depth of this frontend, which is the expected answer and the reason to believe the number.
+
+Note the third row, because it is the one that matters for the compiler: **removing the
+unpredictable branch bought 3.09 cycles for 2.5 extra instructions.** `docs/methodology.md` §3a
+shows why that does *not* settle what `branch_cost` should be.
+
+**Two traps, recorded because both produced a plausible non-result first.** Written as C loops the
+branch tests were if-converted at `-O3` into exactly the branchless third row, measuring nothing.
+Rewritten in assembly, `-fipa-icf` then merged the two identical bodies: the build emitted
+`t_branch_pred.constprop.0` and no `t_branch_rand` at all, which would have given two identical
+measurements of one function. `noinline` does not prevent that and `noipa` does; all ten symbols
+are now checked distinct before the run.
+
 ### The configuration risk, and what it costs
 
 **Load-to-use latency is a per-target RTL parameter, not a property of CVA6S.** The superscalar

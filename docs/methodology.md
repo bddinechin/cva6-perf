@@ -545,6 +545,54 @@ difference: **it must buy at least 16.0% frequency** (4.829 ÷ 4.162) to break e
 Below that it is a net loss at the requirement level. Whether it does is a synthesis question and
 nothing here can answer it.
 
+### Sweeping branch_cost, and why the micro-benchmark does not settle it — 2026-12-09
+
+`riscv.opt` exposes `-mbranch-cost=N` and `riscv_option_override` only falls back to
+`tune_param->branch_cost` when it is zero, so this sweep needed no compiler rebuild — the command
+line overrides the tune exactly. Same ELF recipe as §3a otherwise.
+
+| `branch_cost` | ROI cycles | CM/MHz | insns | occupied | idle | `.text` |
+| --- | --- | --- | --- | --- | --- | --- |
+| **1** | **206,017** | **4.854** | 254,960 | 162,688 | 43,329 | 22,064 |
+| 2 | 208,513 | 4.796 | 259,006 | 167,835 | 40,678 | 21,516 |
+| 3 (shipped) | 208,838 | 4.788 | 259,006 | 167,197 | 41,641 | 21,494 |
+| 4 | 208,622 | 4.793 | 260,282 | 168,387 | 40,235 | 21,920 |
+| 6 | 208,998 | 4.785 | 260,282 | 168,892 | 40,106 | 21,916 |
+| 8 | 212,273 | 4.711 | 262,786 | 170,289 | 41,984 | 21,912 |
+
+**Only the ends carry signal.** Across 2, 3, 4 and 6 the spread is 485 cycles — 0.23% — and it is
+not monotonic: 3 is worse than both 2 and 4. That is the code-layout lottery §4 warns about, not a
+trade being made well or badly, and it means **the shipped 3 cannot be defended as measured and
+cannot be faulted either**. At the ends the differences are real: 1 is **1.35% better** and 8 is
+1.6% worse. At 1, GCC executes 4,046 fewer instructions and occupies 4,509 fewer cycles, so it is
+suppressing if-conversion rather than rearranging it.
+
+**This contradicts the hardware measurement, and the contradiction is the finding.**
+`docs/microarchitecture.md` §5b measures the mispredict penalty at about 6 cycles and shows that
+removing an unpredictable branch bought 3.09 cycles for 2.5 instructions — which argues for a
+*high* `branch_cost`. CoreMark says the lowest value wins.
+
+Both are true because they are about different branches. `BRANCH_COST(speed_p, predictable_p)` is
+`((!(speed_p) || (predictable_p)) ? 2 : riscv_branch_cost)`, so this field is consulted **only
+where GCC believes a branch is unpredictable**. The target's predictor is PH_BHT with 256 entries
+and 4 history bits (`rtl_cfg_pkg.sv:68-70`) and it reads CoreMark's branches better than GCC's
+profile-less heuristic does. So the low value is not a statement that branches are cheap on CVA6S
+— they are not, 6 cycles when missed — it is a statement that **GCC's unpredictability judgement
+on this target is usually wrong, and if-conversion acting on it is usually a loss**.
+
+That is a legitimate thing for a tune to encode, and it is also exactly the claim that one
+benchmark cannot support. A workload with genuinely unpredictable branches would invert it, and
+CoreMark has almost none. So 3 stays — inside the indistinguishable band, where it costs nothing
+— and the 1.35% is recorded as open rather than taken.
+
+**This is the second time the same shape has appeared.** §3a's load-latency sweep found the best
+model says 3 where the hardware says 2; this finds the best `branch_cost` is the one that most
+suppresses a transformation the hardware does not need. In both cases the accurate number and the
+best-scheduling number differ, and in both the mechanism is that GCC is reasoning about a machine
+property it cannot see — slack in one case, branch predictability in the other. Two instances is
+not a pattern, but it is the question Embench would be bought to answer, and
+`docs/gcc-deliverable.md` §3 now frames both that way.
+
 **This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
 this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
 the same caveat. It is sound for A/B comparison on identical RTL and useless as a published

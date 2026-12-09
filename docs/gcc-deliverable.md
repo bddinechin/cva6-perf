@@ -295,6 +295,21 @@ faster, so the justification would have to be the measurement and labelled as su
 And the honest form of the change might not be `load_latency` at all but a scheduler-pressure
 parameter, since what is wanted is slack rather than a wrong latency.
 
+**And `branch_cost` has now produced the same shape**, which is why this is framed as one question
+rather than two. `docs/methodology.md` §3a sweeps it: the hardware's mispredict penalty is about
+six cycles, which argues for a high value, while CoreMark is fastest at **1**, the value that most
+suppresses if-conversion. Both hold, because `BRANCH_COST` is consulted only where GCC *believes*
+a branch is unpredictable, and this core's 256-entry PH_BHT reads CoreMark's branches better than
+GCC's profile-less heuristic does. 2 through 6 are indistinguishable and not even monotonic, so 3
+is kept for costing nothing rather than for being right.
+
+Two fields, then, where **the accurate number and the best-scheduling number differ, and in both
+cases because GCC is reasoning about a machine property it cannot observe** — slack before the
+load, predictability at the branch. Neither is acted on. What would decide them is a second
+workload with a different branch and dependence profile, which is the concrete argument for
+Embench that `docs/methodology.md` §2 could not previously make: not breadth for its own sake, but
+two specific numbers that one benchmark cannot settle.
+
 **What this approach cannot do, and it is worth knowing before relying on it.** Store occupancy
 lives in the `.md` reservation, which `genautomata` fixes at build time; no runtime hook lengthens
 a unit reservation. A configuration with `NrStorePipeRegs != 0` therefore needs its own

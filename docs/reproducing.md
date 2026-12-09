@@ -291,6 +291,24 @@ should show the generation stamp and one line. Elaborate and run as in §6 with 
 These configurations are **not verified**, only measured. §6a step 4 is how that gets fixed on a
 machine with a licence.
 
+## 8a. If you move or rename the checkout
+
+A build tree records the source path it was configured with, so moving the checkout breaks every
+tree that points into it — and the failure names the *old* path, which reads like a mystery:
+
+```
+make: *** [Makefile:18511: /home/bd3/gcc-cva6s/gcc/Makefile.in] Error 1
+```
+
+`grep srcdir <build>/gcc/Makefile` confirms it. The remedy is to delete the build tree so it
+reconfigures; `scripts/build-toolchain.sh` reuses an existing `Makefile` rather than
+reconfiguring, by design (its header explains why: sharing a tree between two prefixes would
+silently install both arms of an A/B to one prefix), so it cannot notice this for you. The cost is
+one full rebuild instead of an incremental one.
+
+The same applies to the vendored Spike tree and to CVA6's binutils tree — §7 and the `config.log`
+trap below are the same fault in a different tool.
+
 ## 9. What is not reproducible from this
 
 Nothing here pins the host. The measurements are cycle counts from a deterministic RTL simulation,
