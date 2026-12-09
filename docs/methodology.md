@@ -489,6 +489,51 @@ So **an accurate latency is not the same thing as the latency that schedules bes
 rather than a default. `docs/gcc-deliverable.md` §3 records it as open. One benchmark is not enough
 to change it, and Embench is the next instrument (§2).
 
+### Two load-pipe registers, and the slope — 2026-12-09
+
+Asked for by `cva6-multi` so the frequency owner can read a slope rather than a single trade.
+`perf64_wt_lp2` forged as write-through with `NrLoadPipeRegs = 2`, so all three points sit on the
+write-through line the chip would actually be built on, with the best measured tune at each.
+
+| `NrLoadPipeRegs` | load-to-use | ROI cycles | Δ vs 0 | CM/MHz | best tune | frequency to break even |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 2 | 207,105 | — | **4.829** | `…-lp1` | — |
+| 1 | 3 | 240,300 | +33,195 | **4.162** | `…-lp1` | **+16.0%** |
+| 2 | 4 | 285,268 | +78,163 | **3.506** | base | **+37.7%** |
+
+**The trade worsens with each register, in both directions.** The first costs 33,195 cycles, the
+second 44,968 — 35% more than the first — because idle rises 36,194 → 68,275 → 117,335 and at the
+third L1D cycle there is little slack left to absorb into. In frequency terms the first register
+needs +16.0% and the second a *further* +18.7% on top (4.162 ÷ 3.506). A frequency owner reading
+this should not extrapolate the first trade linearly; it is the cheaper of the two.
+
+### The optimum modelled load latency is 3, whatever the hardware does
+
+The same sweep run the other way — the three tunes' `load_latency` values against the three RTL
+latencies — because §3a's earlier surprise deserved a second and third point:
+
+| RTL load-to-use | tune says 2 (base) | tune says 3 (`…-lp1`) | tune says 4 (`…-lp2`) |
+| --- | --- | --- | --- |
+| **2** (the pin) | 4.788 | **4.829** | 4.797 |
+| **3** (`perf64_wt_lp1`) | 4.110 | **4.162** | 4.122 |
+| **4** (`perf64_wt_lp2`) | **3.506** | — | 3.505 |
+
+Three things fall out, and they tell one story.
+
+**At load-to-use 2 and 3 the best model says 3** — over-stating by one where the hardware is 2,
+exactly right where it is 3. Over-stating by *two* is worse than by one (4.797 against 4.829), so
+this is a peak and not a monotone preference for pessimism.
+
+**At load-to-use 4 the model stops mattering at all**: telling the compiler 2 and telling it 4
+differ by 4 cycles in 285,000. The machine is latency-bound there, every dependent chain is
+exposed, and no schedule the DFA can reach changes the outcome.
+
+**So the mechanism is slack, not accuracy.** A modestly pessimistic latency makes the scheduler
+hoist loads further from their uses; the stalls that avoids are worth more than the co-issue it
+gives up, until either the exaggeration costs more co-issue than it saves (model 4 on hardware 2)
+or there is no slack left to buy (hardware 4). `docs/gcc-deliverable.md` §3 carries what this means
+for the shipped tune.
+
 ### What it means for the requirement it was asked for
 
 `cva6-multi`'s REQ-L0-03 asks 6000–7000 CoreMark at 1.2 GHz, i.e. 5.00–5.83 CM/MHz. With the best

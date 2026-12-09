@@ -276,14 +276,24 @@ duplicated defaults and cost a construct no reviewer of this file would expect t
 `load_latency` to sit beside `memory_cost` meant adding one positional entry to all 24 existing
 initialisers, which is mechanical and reviewable in a way the helper was not.
 
-**Open, and newly so: whether the base tune's `load_latency = 0` is right.**
-`docs/methodology.md` §3a measures `-mtune=openhw-cv64a6s-lp1`, which claims a 3-cycle load, as
-**1,740 cycles faster than the base tune on the pinned RTL, where the load really does take two**
-— 4.829 CM/MHz against 4.788. Over-stating the latency makes the scheduler hoist loads further
-from their uses, and the stalls avoided outweigh the co-issue given up. So the accurate latency is
-not necessarily the latency that schedules best, and `0` here — meaning "take the DFA's 2" — is a
-question rather than a default. It is one benchmark, which is not enough to change a shipped tune;
-Embench is the instrument that would settle it.
+**Open, and newly so: whether the base tune's `load_latency = 0` is right.** `0` means "take the
+DFA's 2", which is what the pinned RTL does. `docs/methodology.md` §3a sweeps all three tunes
+against all three RTL latencies and finds the best model says **3** at both load-to-use 2 and 3 —
+4.829 against the accurate model's 4.788 on the pin — while over-stating by two is worse than by
+one, and at load-to-use 4 the model stops mattering at all.
+
+The mechanism is slack rather than accuracy: a modestly pessimistic latency hoists loads further
+from their uses, and the stalls that avoids outweigh the co-issue it costs. **An accurate latency
+is therefore not the latency that schedules best**, which makes this a question rather than a
+default.
+
+Three reasons not to act on it yet. It is **one benchmark**, and CoreMark's hot kernel is a
+three-deep pointer chase that weights load latency unusually heavily — Embench is the instrument
+that would settle it (`docs/methodology.md` §2). It would mean **shipping a tune that states
+something false about the hardware**, which a reviewer is entitled to object to even if it is
+faster, so the justification would have to be the measurement and labelled as such in the source.
+And the honest form of the change might not be `load_latency` at all but a scheduler-pressure
+parameter, since what is wanted is slack rather than a wrong latency.
 
 **What this approach cannot do, and it is worth knowing before relying on it.** Store occupancy
 lives in the `.md` reservation, which `genautomata` fixes at build time; no runtime hook lengthens
