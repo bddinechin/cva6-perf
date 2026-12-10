@@ -623,6 +623,50 @@ property it cannot see — slack in one case, branch predictability in the other
 not a pattern, but it is the question Embench would be bought to answer, and
 `docs/gcc-deliverable.md` §3 now frames both that way.
 
+### The break-even on one compiler, and the second load register — 2026-12-10
+
+`branch_cost = 1` left the earlier break-even's numerator and denominator on different compilers,
+which `cva6-multi` asked to have reunited. Re-measured with the shipped tune at each L1D latency,
+all three tunes tried at each so the best is measured rather than assumed:
+
+| target | `base` | `-lp1` | `-lp2` | best |
+| --- | --- | --- | --- | --- |
+| `profile_perf64_axi` — L1D 2 | **4.854** | 4.848 | 4.843 | 4.854 |
+| `perf64_wt_lp1` — L1D 3 | 4.157 | 4.174 | **4.174** | 4.174 |
+| `perf64_wt_lp2` — L1D 4 | 3.515 | **3.548** | 3.541 | 3.548 |
+
+| | break-even frequency |
+| --- | --- |
+| first load-pipe register | **16.3%** |
+| both registers | **36.8%** |
+| the second one alone | **+17.6%** on top of the first |
+
+**The matching tune stops mattering at longer latencies.** At L1D 3 the `-lp1` and `-lp2` tunes
+tie, and at L1D 4 the `-lp1` tune beats the `-lp2` one that was built for it. The spread across
+tunes at a given latency is 0.1-0.9%, against 14-27% between latencies, so the hardware dominates
+and the §3a load-latency sweep's finding — that the best model is not the accurate one — is
+visible here too but no longer worth acting on separately.
+
+**The earlier cross-compiler figure held up.** 16.0% became 16.3% and 37.7% became 36.8%; the
+prediction put to me was that `branch_cost = 1` would help *more* at longer latencies and drop the
+break-even below 16.0%. It did not: the gain was +0.52% at L1D 2, +0.29% at L1D 3 and +1.20% at
+L1D 4, so the ordering is not monotonic and the break-even moved the other way by 0.3 points. Not
+a refutation of anything, but not the predicted direction either, and it is recorded because it
+was offered as falsifiable.
+
+### Replacement policy does not show on CoreMark, by construction
+
+`docs/microarchitecture.md` §5c has the measurement and `micro/replacement.c` is the instrument.
+The short version for this document: PLRU against RANDOM is **9 cycles in 240,521** on CoreMark at
+a 3-cycle load, and 0 cycles with the `-lp1` tune. That is not a null result about the policy — it
+is a statement about the benchmark. CoreMark's 2000 bytes of data against a 32 KiB 8-way L1D leave
+almost no conflict misses to decide, and §5c's purpose-built walks show the policy is worth −22%
+and +29% on two different access patterns.
+
+**This is the clearest instance so far of §4's rule.** A measurement is only as good as the
+workload's ability to exercise what is being varied, and the check for that belongs *before* the
+run, not in the interpretation of a flat result afterwards.
+
 **This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
 this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
 the same caveat. It is sound for A/B comparison on identical RTL and useless as a published

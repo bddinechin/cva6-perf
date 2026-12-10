@@ -314,6 +314,42 @@ one full rebuild instead of an incremental one.
 The same applies to the vendored Spike tree and to CVA6's binutils tree — §7 and the `config.log`
 trap below are the same fault in a different tool.
 
+## 8b. Varying something that is *not* a target parameter
+
+`hwconfig-forge` reaches only what `rtl_cfg_pkg.sv` exposes. Some things are hardcoded in the RTL
+— HPDcache's replacement policy and its `lowLatency` option are both examples
+(`docs/microarchitecture.md` §5a) — and changing those means editing a **tracked** file, which
+`docs/pins.md` forbids because a modified checkout is not the pin any more.
+
+Do it on a hardlink copy instead, which costs almost no disk and leaves the pin verifiable:
+
+```sh
+cp -al $CVA6 ~/cva6-rtl/cva6-plru          # hardlinks, near-instant
+rm -rf ~/cva6-rtl/cva6-plru/build          # IMPORTANT: see below
+F=~/cva6-rtl/cva6-plru/core/cache_subsystem/cva6_hpdcache_subsystem.sv
+cp --remove-destination "$F" "$F.tmp" && mv "$F.tmp" "$F"   # break the link BEFORE editing
+sed -i 's/HPDCACHE_VICTIM_RANDOM/HPDCACHE_VICTIM_PLRU/' "$F"
+git -C $CVA6 diff --stat core/                              # must be empty
+```
+
+Then run `cook.py` from the copy: the file lists resolve through `${CVA6_REPO_DIR}`, which
+`cook.py` sets from its own location, so everything follows the copy with no further changes.
+
+**Three traps, all of which bite silently.**
+
+- **Break the hardlink before editing, not after.** An in-place write through a shared inode
+  changes the pinned tree too. `sed -i` happens to be safe because it writes a new file and
+  renames, but relying on that is how the pin gets modified by accident.
+- **Delete the copy's `build/` first.** It is hardlinked as well, and a simulator writing into it
+  would corrupt the pinned tree's elaborated models and traces.
+- **Verify the pin, do not assume it.** `git -C $CVA6 diff --stat core/` must be empty.
+  `git status` will still show ` M core/cache_subsystem/hpdcache` — that is CVA6's own patch step,
+  see `docs/pins.md`, not your edit.
+
+And check the result is the change you meant: compare the two builds on a workload where the
+parameter *cannot* matter, as `docs/microarchitecture.md` §5c does with a 64-line-per-set walk.
+Agreement there is what distinguishes "the policy changed" from "the build changed".
+
 ## 9. What is not reproducible from this
 
 Nothing here pins the host. The measurements are cycle counts from a deterministic RTL simulation,

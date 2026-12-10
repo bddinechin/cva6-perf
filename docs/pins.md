@@ -41,6 +41,15 @@ one GCC branch.
 | What | Pin | Why this one |
 | --- | --- | --- |
 | CVA6 | `openhwfoundation/cva6` @ `8a90a4833aa0884881d4c53ebf6fddeaff26c24f` (2026-12-05) | A branch head, because it has to be: the newest release is `v5.3.0` (2025-02-03) and `cv32a60x-v6.0.0` (2025-04-23), both older than the `profile_*` targets and the `cook.py` flow. An explicit commit, never the branch name |
+
+**The CVA6 pin is the commit *plus* CVA6's own patch step, and that is not optional.**
+`cook.py git-dependencies` applies `verif/patches/*.patch` to the submodules it checks out —
+`hpdcache-bufferable-attribute.patch` among them, which touches 13 files and adds 65 lines to
+HPDcache. `flows/recipes/git_dependencies.py` does it idempotently, so a second run is silent. The
+consequence: a clean checkout of `8a90a483` that has *not* had `git-dependencies` run against it
+has different RTL from the one every measurement in this repository used, and `git status` in the
+pinned tree legitimately shows ` M core/cache_subsystem/hpdcache` as a result. That is expected,
+not drift — but it means "at the pin" always means "at the pin, after `git-dependencies`".
 | RTL target | `profile_perf64_axi` | `SuperscalarEn = 1`, 64-bit, 8 scoreboard entries, BTB present. Named to `cook.py` with `--target`; it is also a Bender target flag in CVA6's own `Bender.yml` |
 | Verilator | **5.050**, via nixpkgs `ca62b9d68eb8` | CVA6 pins exactly this in `verif/regress/install-verilator.sh`. 5.050 lived in nixpkgs between `ca62b9d68eb8` (2026-07-15) and `bf22633f5b22` (2026-09-06); nixos-unstable is now at 5.054 and nixos-25.11 at 5.040, so neither channel reproduces it. Pinned apart from everything else, and bumped only when CVA6 bumps its own |
 | nixpkgs | `nixos-unstable` | the only channel with a recent enough `pkgsCross.riscv64-embedded` GCC (16.2.0) to be a credible baseline, and it carries `bender` 0.32.1 |

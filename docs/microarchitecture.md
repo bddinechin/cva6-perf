@@ -399,15 +399,65 @@ it enables is a synthesis question.
 - **Replacement policy.** HPDcache offers `HPDCACHE_VICTIM_RANDOM` and `HPDCACHE_VICTIM_PLRU`
   (`hpdcache_pkg.sv:29-32`, a one-bit enum). CVA6 **hardcodes RANDOM** at
   `cva6_hpdcache_subsystem.sv:185` and `:329`, reachable from no target parameter, so
-  `hwconfig-forge` cannot change it. Pseudo-random replacement makes miss behaviour on a
-  near-capacity working set worse and noisier than an LRU model predicts, which matters before
-  quoting any benchmark whose working set approaches 32 KiB. Exposing it as a parameter is a
-  one-line CVA6 change worth proposing.
+  `hwconfig-forge` cannot change it. **Now measured** — §5c — and the earlier claim here that
+  random replacement is simply "worse and noisier than an LRU model predicts" was too kind to
+  PLRU: it is a trade, worth 22% on one access pattern and costing 29% on another. Exposing it as
+  a parameter is still a one-line CVA6 change worth proposing, precisely because the right choice
+  is workload-dependent.
 - **`lowLatency`.** Also hardcoded to 1, and per the measurement above it is what the two-cycle
   store buys.
 
 Write policy, by contrast, *is* a target parameter: `CacheWritePolicy` drives HPDcache's `wtEn`
 and `wbEn` at `cva6_hpdcache_subsystem.sv:360-365`, and `CACHE_WT_WB` enables both.
+
+## 5c. The two replacement policies, measured — 2026-12-10
+
+`HPDCACHE_VICTIM_PLRU` is not reachable from a target parameter, so this needed an RTL change.
+It was made **without touching the pin**: a `cp -al` hardlink copy of the checkout at
+`cva6-plru`, the link broken on `core/cache_subsystem/cva6_hpdcache_subsystem.sv` alone, and
+`RANDOM → PLRU` on its two lines. `git diff` on the pinned file is empty and `cva6.sv` still
+shares an inode between the two trees, so the pin is verifiably intact. The copy's `build/` was
+deleted first: it was hardlinked too, and anything written in place there would have corrupted
+the pinned tree's artifacts.
+
+**CoreMark cannot answer this question, and that had to be established before measuring.** Its
+data is `TOTAL_DATA_SIZE` = 2000 bytes against a 32 KiB 8-way L1D — 6% of capacity — so there are
+almost no conflict misses for a policy to decide differently. Measured anyway, same ELF on both
+builds, at a 3-cycle load:
+
+| | RANDOM | PLRU |
+| --- | --- | --- |
+| `-mtune=openhw-cv64a6s` | 4.158 | 4.158 (−9 cycles in 240,521) |
+| `-mtune=openhw-cv64a6s-lp1` | 4.175 | 4.175 (0 cycles) |
+
+**So `micro/replacement.c` exists**, which forces the collisions CoreMark does not have. The
+geometry comes from the configuration rather than from assumption: 32768 / (8 × 16) = 256 sets, so
+addresses 4096 bytes apart contend for one set. The walk is a dependent chain, because with
+independent loads the MSHRs would overlap the misses and hide the effect under test.
+
+| access pattern | lines/set | RANDOM | PLRU | Δ |
+| --- | --- | --- | --- | --- |
+| hot set + stream | 7 reused + 1 streaming | 16,372 | **12,744** | **−22.2%** |
+| cycled, one over associativity | 9 | 15,178 | **19,644** | **+29.4%** |
+| cycled, exactly associativity | 8 | 11,400 | 11,309 | −0.8% |
+| cycled, far over — **the control** | 64 | 167,974 | 167,995 | **+0.01%** |
+
+**The control is what makes the rest readable.** Both policies are helpless at 64 lines per set,
+and they agree to 21 cycles in 168,000. Without that row, a difference where one was expected
+could not be distinguished from "the build changed".
+
+**PLRU is a trade, not an improvement.** It wins by 22% where reuse fits inside the associativity
+and something must be evicted — a hot working set with streaming traffic through it, which is what
+a great deal of real code looks like. It loses by 29% on a cyclic walk one line over
+associativity, which is LRU's textbook worst case and is what a strided loop over a
+slightly-too-large array does. Neither figure is the answer on its own.
+
+**And one of these four cases was a mistake worth keeping.** The 8-line case was built expecting
+PLRU to win, on the reasoning that LRU never evicts a line that is about to be used. That
+reasoning is wrong: when the working set exactly fits, nothing is ever evicted, so no policy can
+distinguish itself and the −0.8% is warm-up. The hot-set-plus-stream case was added afterwards and
+is what the first case should have been. The file says so, so that nobody re-derives the same bad
+expectation from it.
 
 ## 6. Not yet read out
 
