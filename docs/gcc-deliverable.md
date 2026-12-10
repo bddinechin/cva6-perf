@@ -300,8 +300,9 @@ rather than two. `docs/methodology.md` §3a sweeps it: the hardware's mispredict
 six cycles, which argues for a high value, while CoreMark is fastest at **1**, the value that most
 suppresses if-conversion. Both hold, because `BRANCH_COST` is consulted only where GCC *believes*
 a branch is unpredictable, and this core's 256-entry PH_BHT reads CoreMark's branches better than
-GCC's profile-less heuristic does. 2 through 6 are indistinguishable and not even monotonic, so 3
-is kept for costing nothing rather than for being right.
+GCC's profile-less heuristic does. 2 through 6 are indistinguishable and not even monotonic, so
+the 3 that stood here was a guess inside that band; **the tune now carries 1**, which is the only
+value the sweep supports, with the one-workload caveat recorded in the source beside it.
 
 Two fields, then, where **the accurate number and the best-scheduling number differ, and in both
 cases because GCC is reasoning about a machine property it cannot observe** — slack before the

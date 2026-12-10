@@ -545,6 +545,12 @@ difference: **it must buy at least 16.0% frequency** (4.829 ÷ 4.162) to break e
 Below that it is a net loss at the requirement level. Whether it does is a synthesis question and
 nothing here can answer it.
 
+**Reading the tables above after 2026-12-10.** Every CoreMark figure in §3a up to this point was
+measured with `branch_cost = 3`, which is why `openhw-cv64a6s` appears throughout as 4.788. The
+sweep below changed the shipped value to 1 and the current figure is **4.854**. The older tables
+are left as they were measured: they are dated records, and the comparisons inside each one are
+still valid because both arms of each shared a compiler.
+
 ### Sweeping branch_cost, and why the micro-benchmark does not settle it — 2026-12-09
 
 `riscv.opt` exposes `-mbranch-cost=N` and `riscv_option_override` only falls back to
@@ -580,10 +586,34 @@ profile-less heuristic does. So the low value is not a statement that branches a
 — they are not, 6 cycles when missed — it is a statement that **GCC's unpredictability judgement
 on this target is usually wrong, and if-conversion acting on it is usually a loss**.
 
-That is a legitimate thing for a tune to encode, and it is also exactly the claim that one
-benchmark cannot support. A workload with genuinely unpredictable branches would invert it, and
-CoreMark has almost none. So 3 stays — inside the indistinguishable band, where it costs nothing
-— and the 1.35% is recorded as open rather than taken.
+That is a legitimate thing for a tune to encode, and **1 is now what the tune carries.** It is
+the only value with a measurement behind it: 3 was a guess that happened to land in the flat band,
+and keeping a guess in preference to a measured value because the measurement is uncomfortable is
+not caution, it is just the guess surviving. The caveat is recorded rather than used as a reason
+not to act — a workload with genuinely unpredictable branches would want a higher number, CoreMark
+has almost none, and this should be revisited against a second workload with a different branch
+profile.
+
+**Verified by equivalence, not by inspection — 2026-12-10.** With `branch_cost = 1` in all three
+`openhw_cv64a6s` tunes, a default `-mtune=openhw-cv64a6s` build reproduces the explicit
+`-mbranch-cost=1` build's **loadable image byte-for-byte** (`objcopy -O binary`, not the ELF — §1
+explains why the ELF is the wrong invariant), and the run reproduces the sweep exactly:
+
+| | ROI cycles | CM/MHz | insns | occupied | idle | dual-issue |
+| --- | --- | --- | --- | --- | --- | --- |
+| swept `-mbranch-cost=1` | 206,017 | 4.854 | 254,960 | 162,688 | 43,329 | — |
+| the tune's own default | **206,017** | **4.854** | 254,960 | 162,688 | 43,329 | 92,272 (56.7%) |
+
+`-Q --help=target` confirms the three `openhw-cv64a6s` tunes resolve to 1 while `generic` stays at
+4 and `rocket` at 3, so nothing outside this microarchitecture moved. **4.854 against `generic`'s
+4.732 is +2.58%**, where the pipeline model alone was worth +1.18%.
+
+Where the 2,821 cycles came from is worth recording, because it is not where the sweep's
+instruction counts suggested. `core_bench_list` gives up 6,513 occupied cycles and takes on 5,315
+stalls; `core_state_transition` sheds 2,511 stalls. So suppressing if-conversion helped the
+branch-dense state machine, as expected, and in the pointer-chasing kernel it traded occupancy for
+stalls at a net profit — the loads were already the critical path, so arithmetic removed from
+around them was free.
 
 **This is the second time the same shape has appeared.** §3a's load-latency sweep found the best
 model says 3 where the hardware says 2; this finds the best `branch_cost` is the one that most

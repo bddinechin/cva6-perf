@@ -201,10 +201,15 @@ nix develop ~/cva6-perf --command ./cook.py questa-testharness-run \
 ```
 
 Reuse the **same compiled ELF** rather than recompiling — a recompile introduces a second variable
-and the point is to isolate the simulator. The expected result is **208,838 ROI cycles**, identical
-to Verilator (`docs/methodology.md` §3a). Identical is the pass. A difference is not a number to
+and the point is to isolate the simulator. Identical is the pass. A difference is not a number to
 average: it means one simulator is mis-simulating, and §2's first suspect is Verilator's two-state
 semantics hiding something four-state exposes.
+
+**Take the expected cycle count from whatever Verilator gives on the same ELF, not from this
+document.** At the GCC pin recorded in `docs/pins.md` a CoreMark built as in §6 comes out at
+206,017 ROI cycles, but that figure moves whenever the tune changes — it was 208,838 before
+`branch_cost` was measured — so a number written here would rot into a false expectation. Run the
+Verilator arm first, then the Questa arm, and compare the two.
 
 **3. The nine X-checks.** If step 2 agrees, the four-state run has still earned its keep by
 exercising the `$isunknown` assertions that are vacuous under Verilator — `id_stage.sv`,

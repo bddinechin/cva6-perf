@@ -70,7 +70,7 @@ does not work, which `docs/reproducing.md` §7 explains:
 | Dependent ALU chain | **0.50 cycles/op** — the ALU0→ALU1 bypass fires, and is worth a factor of two |
 | Stores | **1.81 cycles** — the price of HPDcache's `lowLatency` fast load, not the write buffer |
 | `NrLoadPipeRegs = 1` | exactly **+1 cycle** of load-to-use and nothing else |
-| CoreMark | **4.788 CoreMark/MHz** against `-mtune=generic`'s 4.732 |
+| CoreMark | **4.854 CoreMark/MHz** against `-mtune=generic`'s 4.732 |
 
 That last figure is one iteration on one configuration and is **not a reportable CoreMark score**;
 `docs/methodology.md` §3a says why, and §4 says what invalidates it.
