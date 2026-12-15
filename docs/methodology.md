@@ -746,6 +746,67 @@ measured example of the size of the error a single benchmark can carry, and it b
 argument about whether `branch_cost = 1` or `load_latency = 3` should be shipped on CoreMark's
 evidence alone.
 
+### Both tune fields swept across the 18, and one decision reversed — 2026-12-15
+
+`scripts/embench.sh --extra` sweeps a flag the tune does not carry, so `branch_cost` needed no
+compiler rebuild; `load_latency` is swept by the three tunes against one unchanged RTL, which is a
+comparison of three *models* of the same machine. 18 benchmarks, `xgboost` excluded as before.
+
+#### branch_cost: 1 was wrong, and 4 is now shipped
+
+| | `bc=1` (was shipped) | `bc=2` | `bc=4` (now) | `bc=8` |
+| --- | --- | --- | --- | --- |
+| geomean, all 18 | — | −0.93% | **−1.12%** | −0.97% |
+| median, all 18 | — | −0.01% | +0.01% | +0.01% |
+| geomean, excluding `matmult-int` | — | +0.46% | +0.26% | +0.42% |
+| benchmarks won | 7 | 6 | 2 | 3 |
+
+**The geomean is one benchmark, and so is the decision.** `matmult-int` runs 282,199 cycles at 1 and
+220,458 at 2, 4 and 8 alike — **21.9%** — while the other seventeen are flat to a fraction of a
+percent. Exclude it and every alternative is slightly *worse* than 1; include it and 1 is the only
+value that falls off a cliff. The median says the field barely matters; the cliff says which value
+not to pick.
+
+**The price, stated rather than discovered.** `slre` — a branch-dense regex matcher, the workload a
+low `branch_cost` is genuinely right for — is **4.20% worse** at 4 than at 1. CoreMark drops from
+4.854 to **4.7934** CM/MHz, measured, still +1.30% over `generic`'s 4.732. The trade is a
+single-benchmark optimum for behaviour that holds across a suite.
+
+**This reverses §3a's own decision of 2026-12-10.** That entry set 1 from a CoreMark sweep and
+recorded the caveat that one benchmark whose branches predict well is not a licence to suppress
+if-conversion for everyone. The caveat was the whole story. The entry stands as written — it was
+right about its evidence and explicit about its limits — and this supersedes it.
+
+#### load_latency: the CoreMark result does not survive, and the question is closed
+
+| | `=2` (accurate, shipped) | `=3` | `=4` |
+| --- | --- | --- | --- |
+| geomean, all 18 | — | −0.76% | +1.14% |
+| geomean, excluding `matmult-int` | — | **+0.36%** | +1.15% |
+| benchmarks won | **10** | 6 | 2 |
+| worst single regression | — | +3.34% (`qrduino`) | **+13.96%** (`md5sum`) |
+
+So the striking earlier finding — that a model claiming 3 beats the accurate 2 on hardware that
+does 2 — was a **single-benchmark artefact**. `matmult-int` is 18.0% faster with the pessimistic
+model and nothing else in the suite behaves that way; CoreMark's hot kernel is a three-deep pointer
+chase and responds the same, which is why CoreMark alone said 3. Two benchmarks of one shape are
+not grounds for shipping a latency the hardware does not have. `load_latency = 0` stands, and
+`docs/gcc-deliverable.md` §3 no longer lists it as open.
+
+#### What `matmult-int` being the hinge for both actually means
+
+The same benchmark decides both sweeps, in the same direction: it gains enormously from anything
+that hands the scheduler more slack — a pessimistic load latency, or a branch cost high enough to
+stop if-conversion eating the slack it has. It is a dense integer matrix multiply, a tight
+dependent accumulation over strided loads. Seventeen other workloads are indifferent.
+
+Two consequences worth carrying forward. **A tune fitted to CoreMark is a tune fitted to that
+shape**, because CoreMark's dominant kernel shares it — which is the mechanism behind the 1.8×
+over-statement measured in the Embench entry above, not a coincidence alongside it. And **a geomean
+over 18 benchmarks is not robust when one of them moves 20%**: the median and the
+leave-one-out figure were what made both of these readable, and neither sweep should have been
+reported on its geomean alone.
+
 **This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
 this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
 the same caveat. It is sound for A/B comparison on identical RTL and useless as a published

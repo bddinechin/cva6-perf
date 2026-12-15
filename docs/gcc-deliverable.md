@@ -276,52 +276,33 @@ duplicated defaults and cost a construct no reviewer of this file would expect t
 `load_latency` to sit beside `memory_cost` meant adding one positional entry to all 24 existing
 initialisers, which is mechanical and reviewable in a way the helper was not.
 
-**Open, and newly so: whether the base tune's `load_latency = 0` is right.** `0` means "take the
-DFA's 2", which is what the pinned RTL does. `docs/methodology.md` §3a sweeps all three tunes
-against all three RTL latencies and finds the best model says **3** at both load-to-use 2 and 3 —
-4.829 against the accurate model's 4.788 on the pin — while over-stating by two is worse than by
-one, and at load-to-use 4 the model stops mattering at all.
+**Settled, 2026-12-15: `load_latency = 0` is right, and the striking result that said otherwise
+was an artefact.** `0` means "take the DFA's 2", which is what the pinned RTL does. A CoreMark
+sweep found a model claiming **3** was 1,740 cycles faster than the accurate one, which looked like
+evidence that an inaccurate model schedules better. Swept across 18 Embench benchmarks
+(`docs/methodology.md` §3a) it is not: the accurate value wins on 10 of 18, a model claiming 3 is a
+net **+0.36% loss** once `matmult-int` is set aside, and a model claiming 4 costs up to **13.96%**.
 
-The mechanism is slack rather than accuracy: a modestly pessimistic latency hoists loads further
-from their uses, and the stalls that avoids outweigh the co-issue it costs. **An accurate latency
-is therefore not the latency that schedules best**, which makes this a question rather than a
-default.
+`matmult-int` is the single exception at 18.0% faster with the pessimistic model, and CoreMark's
+dominant kernel — a three-deep pointer chase — shares its shape. Two benchmarks of one shape are
+not grounds for shipping a latency the hardware does not have. The `-lp1` and `-lp2` variants
+remain what they were always for: RTL that genuinely has those latencies.
 
-Three reasons not to act on it yet. It is **one benchmark**, and CoreMark's hot kernel is a
-three-deep pointer chase that weights load latency unusually heavily — Embench is the instrument
-that would settle it (`docs/methodology.md` §2). It would mean **shipping a tune that states
-something false about the hardware**, which a reviewer is entitled to object to even if it is
-faster, so the justification would have to be the measurement and labelled as such in the source.
-And the honest form of the change might not be `load_latency` at all but a scheduler-pressure
-parameter, since what is wanted is slack rather than a wrong latency.
+**`branch_cost` moved the other way, and the same benchmark decided it.** It is now **4**, reversing
+the 1 that a CoreMark sweep set on 2026-12-10. Across 18 workloads the median is flat to 0.01% at
+every value from 1 to 8, so the field barely matters on most code — but `matmult-int` is **21.9%**
+worse at 1 than at 2, 4 or 8 alike, and 1 is the only value that falls off that cliff. 4 avoids it,
+costs nothing on the median, and is what most upstream RISC-V tunes carry, so it needs no special
+defence in review. The price is real and is stated in the source beside the value: `slre` is 4.20%
+worse, and CoreMark drops from 4.854 to 4.793.
 
-**And `branch_cost` has now produced the same shape**, which is why this is framed as one question
-rather than two. `docs/methodology.md` §3a sweeps it: the hardware's mispredict penalty is about
-six cycles, which argues for a high value, while CoreMark is fastest at **1**, the value that most
-suppresses if-conversion. Both hold, because `BRANCH_COST` is consulted only where GCC *believes*
-a branch is unpredictable, and this core's 256-entry PH_BHT reads CoreMark's branches better than
-GCC's profile-less heuristic does. 2 through 6 are indistinguishable and not even monotonic, so
-the 3 that stood here was a guess inside that band; **the tune now carries 1**, which is the only
-value the sweep supports, with the one-workload caveat recorded in the source beside it.
-
-Two fields, then, where **the accurate number and the best-scheduling number differ, and in both
-cases because GCC is reasoning about a machine property it cannot observe** — slack before the
-load, predictability at the branch. `branch_cost` has since been set to 1 on CoreMark's evidence;
-`load_latency` has not been touched.
-
-**Embench has since been run, and it bears on how much to trust either.** `docs/methodology.md`
-§3a covers 18 of its 19 benchmarks and finds CoreMark over-stating one quantity — the break-even
-for a load-pipe register — by a factor of **1.8**. That quantity is not `branch_cost` or
-`load_latency`, so neither is refuted. But it is a measured example of how large a single
-benchmark's error can be, and it is the honest thing to put beside a tune field that was set from
-CoreMark alone. The remaining work on both fields is to sweep them across those 18 rather than
-across one.
-
-**What this approach cannot do, and it is worth knowing before relying on it.** Store occupancy
-lives in the `.md` reservation, which `genautomata` fixes at build time; no runtime hook lengthens
-a unit reservation. A configuration with `NrStorePipeRegs != 0` therefore needs its own
-reservations and a second microarchitecture enum value, sharing the rest through a multi-valued
-`eq_attr`. Latency is correctable after the fact; occupancy is not.
+**What both reversals have in common, and it is the useful part.** Each was first decided from
+CoreMark, each was explicit about resting on one benchmark, and each moved when a suite was
+measured. The mechanism is the same in both: CoreMark's hot kernel has one shape — a dependent
+chain over strided or chased loads — and both fields are exactly the ones that shape is sensitive
+to. **A tune fitted to CoreMark is a tune fitted to that shape.** That is also the mechanism behind
+the 1.8× over-statement §3a measures in the load-pipe-register break-even, rather than a separate
+fact about it.
 
 ## 4. The hard part: the ALU bypass is an ordering property
 

@@ -37,6 +37,9 @@
 #     --board DIR     board shim directory (default: scripts/embench-board)
 #     --from-target T reuse ELFs compiled for target T instead of compiling here; the
 #                     image is cmp-ed before each run so the RTL stays the only variable
+#     --extra "a b"   extra bare compiler flags, e.g. "mbranch-cost=4", for sweeping a
+#                     setting the tune itself does not carry
+#     --label S       appended to every output name, so two sweeps do not collide
 
 set -u
 
@@ -50,6 +53,8 @@ DIVISOR=8
 RUN_ONLY=0
 BUILD_ONLY=0
 FROM_TARGET=""
+EXTRA=""
+LABEL=""
 BOARD="$HERE/embench-board"
 BENCH="crc32 matmult-int nettle-aes wikisort slre"
 
@@ -61,6 +66,8 @@ while [ $# -gt 0 ]; do
         --bench)       BENCH="$2"; shift 2 ;;
         --board)       BOARD="$2"; shift 2 ;;
         --from-target) FROM_TARGET="$2"; shift 2 ;;
+        --extra)       EXTRA="$2"; shift 2 ;;
+        --label)       LABEL="$2"; shift 2 ;;
         --run-only)    RUN_ONLY=1; shift ;;
         --build-only)  BUILD_ONLY=1; shift ;;
         -h|--help)     sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -91,11 +98,16 @@ cd "$CVA6" || { echo "cannot cd to $CVA6" >&2; exit 2; }
 tag() { printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'; }
 TTAG="$(tag "$TUNE")"
 
+# --extra arrives as a space-separated list of bare flag names; cook.py wants each
+# behind its own --options.
+EXTRA_OPTS=""
+for o in $EXTRA; do EXTRA_OPTS="$EXTRA_OPTS --options $o"; done
+
 fail=0; built=0; ran=0
 declare -a FAILED=()
 
 for b in $BENCH; do
-    out="emb_${TTAG}_$(tag "$b")"
+    out="emb_${TTAG}${LABEL:+_$(tag "$LABEL")}_$(tag "$b")"
 
     if [ "$RUN_ONLY" -eq 0 ] && [ -z "$FROM_TARGET" ]; then
         src_dir="$SCRATCH/$b"
@@ -123,7 +135,7 @@ for b in $BENCH; do
             --options mcmodel=medany --options fvisibility=hidden --options nostartfiles \
             --options funroll-all-loops --options ffunction-sections --options fdata-sections \
             --options Wl,-gc-sections --options fno-tree-loop-distribute-patterns \
-            --options "mtune=$TUNE" \
+            --options "mtune=$TUNE" $EXTRA_OPTS \
             --define WARMUP_HEAT=1 --define GLOBAL_SCALE_FACTOR=1 -q
         if [ $? -ne 0 ] || [ ! -f "$CVA6/build/$TARGET/compile/$out/$out.elf" ]; then
             echo "BUILD FAILED: $b" >&2; FAILED+=("$b:build"); fail=1; continue
