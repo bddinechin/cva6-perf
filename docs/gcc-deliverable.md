@@ -306,10 +306,16 @@ value the sweep supports, with the one-workload caveat recorded in the source be
 
 Two fields, then, where **the accurate number and the best-scheduling number differ, and in both
 cases because GCC is reasoning about a machine property it cannot observe** — slack before the
-load, predictability at the branch. Neither is acted on. What would decide them is a second
-workload with a different branch and dependence profile, which is the concrete argument for
-Embench that `docs/methodology.md` §2 could not previously make: not breadth for its own sake, but
-two specific numbers that one benchmark cannot settle.
+load, predictability at the branch. `branch_cost` has since been set to 1 on CoreMark's evidence;
+`load_latency` has not been touched.
+
+**Embench has since been run, and it bears on how much to trust either.** `docs/methodology.md`
+§3a covers 18 of its 19 benchmarks and finds CoreMark over-stating one quantity — the break-even
+for a load-pipe register — by a factor of **1.8**. That quantity is not `branch_cost` or
+`load_latency`, so neither is refuted. But it is a measured example of how large a single
+benchmark's error can be, and it is the honest thing to put beside a tune field that was set from
+CoreMark alone. The remaining work on both fields is to sweep them across those 18 rather than
+across one.
 
 **What this approach cannot do, and it is worth knowing before relying on it.** Store occupancy
 lives in the `.md` reservation, which `genautomata` fixes at build time; no runtime hook lengthens

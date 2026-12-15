@@ -667,6 +667,85 @@ and +29% on two different access patterns.
 workload's ability to exercise what is being varied, and the check for that belongs *before* the
 run, not in the interpretation of a flat result afterwards.
 
+### Embench across 18 benchmarks, and what CoreMark was over-stating — 2026-12-15
+
+Asked for by the `cva6-multi` project, whose break-even for the third L1D cycle rested on CoreMark
+alone, a benchmark whose hot kernel is three dependent loads deep. **These figures are an
+Embench-derived ratio at reduced iteration counts, not an Embench score** — `scripts/embench.sh`
+explains why in its header, and that wording should travel with any number taken from here.
+
+Route (b) of `docs/gcc-deliverable.md` §2c's two options: reduced scale factors, the pin untouched.
+Embench's `build_all.py`, its architecture configs and its reference scoring are all bypassed,
+because none are needed to get cycle counts for one fixed binary across RTL builds —
+`cook.py sw-compile` compiles the sources the way CoreMark already is. Every
+`LOCAL_SCALE_FACTOR` is divided by 8 in a scratch copy of the source and **the rewrite is printed**,
+because `-D` cannot override a later `#define` and a silent change to what a benchmark does is the
+thing most likely to invalidate this later.
+
+One compiler throughout, `branch_cost = 1`; the longer-latency arms reuse the shorter arm's ELFs
+with the image `cmp`-ed before each run, so the RTL is the only variable. 72 runs, two tunes by two
+L1D latencies by 18 benchmarks.
+
+| | one tune throughout | best tune at each |
+| --- | --- | --- |
+| geomean | **9.23%** | 9.95% |
+| median | **8.70%** | 8.70% |
+| range | **0.08% – 23.92%** | 0.07% – 25.95% |
+| CoreMark, for comparison | — | 16.30% |
+
+**CoreMark over-states the cost of the first load-pipe register by about 1.8×**, and sits above 15
+of the 18. So on a realistic mix the register must buy **9.2%** frequency rather than 16.3% — a
+materially easier decision than the single-benchmark figure implied, and the measured confirmation
+of a suspicion that was previously only argued.
+
+**The spread is the deliverable, not the geomean.** Least to most sensitive, one tune throughout:
+
+| benchmark | | benchmark | | benchmark | |
+| --- | --- | --- | --- | --- | --- |
+| `aha-mont64` | **0.08%** | `md5sum` | 7.06% | `wikisort` | 11.81% |
+| `statemate` | 2.27% | `nettle-sha256` | 7.26% | `crc32` | 12.58% |
+| `matmult-int` | 3.28% | `huffbench` | 8.57% | `sglib-combined` | 12.63% |
+| `picojpeg` | 4.45% | `nettle-aes` | 8.70% | `edn` | 13.65% |
+| `tarfind` | 5.28% | `qrduino` | 9.33% | `depthconv` | 20.84% |
+| `slre` | 5.92% | `ud` | 11.32% | `nsichneu` | **23.92%** |
+
+**Only one benchmark is effectively insensitive.** `aha-mont64` at 0.08% is 64-bit modular
+arithmetic that barely touches memory. Everything else pays something, so "these are insensitive to
+load latency entirely" is a statement about one benchmark and not about a class — which is the
+opposite of what a reader would hope for and is why it is stated plainly.
+
+**Two columns, because they answer different questions.** "One tune throughout" isolates the
+hardware and is the figure for someone deciding whether to add a register. "Best tune at each"
+answers what a shipped product would deliver if the compiler were retuned per configuration, and
+therefore folds a compiler effect into a cache question. At 18 benchmarks they nearly converge,
+9.23% against 9.95% — but they did **not** converge at five, where `matmult-int` alone made them
+8.40% and 12.55%. The `-lp1` tune swings that one benchmark by 18% at a 2-cycle load and costs 1.2%
+at 3 cycles; with five points that looked like a trend and with eighteen it is visibly a single
+outlier.
+
+### `xgboost` is excluded, for a reason worth stating
+
+It fails in all four arms with `*** FAILED *** (tohost = 2147483647) after 2000013 cycles` — the
+2,000,000-cycle cap at `rvfi_tracer.sv:54`. Its `LOCAL_SCALE_FACTOR` is already **1**, so route (b)
+has nothing left to reduce, and the only remedy is raising `+time_out`, which means modifying the
+pinned checkout. So it is 18 of 19, and the exclusion is structural rather than a dropped
+inconvenience.
+
+Note how it failed: the harness checks for `*** SUCCESS ***` rather than parsing a cycle count, so
+a run killed at the cap is reported as a failure. Had it reported 2,000,013 cycles as a result,
+`xgboost` would have appeared as the most load-latency-insensitive benchmark in the suite — both
+arms identical, because both were truncated at the same cap. That is the failure mode §4 is about,
+and it was designed against rather than noticed afterwards.
+
+### What a 1.8× over-statement says about single-benchmark tuning
+
+Every tuning decision in §3a before this point rested on CoreMark. Three of them now have a second
+opinion: `branch_cost`, the load-latency model, and this break-even. Only the last has been checked,
+and it moved by a factor of 1.8. That is not a reason to distrust the other two, but it is a
+measured example of the size of the error a single benchmark can carry, and it belongs in any
+argument about whether `branch_cost = 1` or `load_latency = 3` should be shipped on CoreMark's
+evidence alone.
+
 **This number is not a reportable CoreMark score.** EEMBC requires a run of ten seconds or more and
 this is one iteration. CVA6's own `coremark.py` also uses `iterations = 1`, so its CI figures carry
 the same caveat. It is sound for A/B comparison on identical RTL and useless as a published
